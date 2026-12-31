@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import resources
+import swarm
 
 DB = Path.home() / ".local/state/lab-board/board.sqlite"
 WEB = Path(__file__).with_name("web")
@@ -24,6 +25,7 @@ ASSETS = {
     "/vendor/three.core.min.js": "text/javascript",
 }
 RECENT = 15 * 60
+VISIBLE = swarm.PRESENCE_TIMEOUT
 
 
 def stamp(ts):
@@ -48,7 +50,7 @@ def snapshot(db=DB):
             """SELECT w.id,w.agent,w.task,w.state,w.updated,d.deadline FROM work w
             JOIN windows d ON w.task=d.id WHERE (w.state IN ('working','blocked') OR w.updated>?)
             ORDER BY w.updated DESC""",
-            (now - 3600,),
+            (now - VISIBLE,),
         ):
             a = agents.setdefault(
                 w["agent"].lower(),
@@ -58,20 +60,19 @@ def snapshot(db=DB):
                 continue
             if w["state"] in ("working", "blocked"):
                 a["work" if w["state"] == "working" else "blocked"].append(w["task"])
-        for (
-            row
-        ) in c.execute("""SELECT lower(agent) name,max(unixepoch(ts)) ts FROM events
-            WHERE id>(SELECT coalesce(max(id),0)-2000 FROM events) GROUP BY lower(agent)"""):
-            if row["name"] in agents:
-                a = agents[row["name"]]
-                a["last"] = max(a["last"], row["ts"] or 0)
+        seen = swarm.last_seen(c, now)
         for a in agents.values():
+            a["last"] = seen.get(a["name"].lower(), a["last"])
+            if swarm.presence_state(a["last"], now) == "dead":
+                a["status"] = "Dead"
+                continue
             a["status"] = (
                 ("Working" if now - a["last"] <= RECENT else "Quiet")
                 if a["work"]
                 else ("Blocked" if a["blocked"] else "Idle")
             )
-        roster = sorted(agents.values(), key=lambda a: a["name"].lower())
+        contributors = sorted(agents.values(), key=lambda a: a["name"].lower())
+        roster = [a for a in contributors if a["status"] != "Dead"]
         inbox = c.execute("""SELECT p.target,count(*),min(e.ts),max(e.ts)
             FROM pending_direct p JOIN events e ON p.id=e.id GROUP BY p.target ORDER BY 2 DESC""").fetchall()
         catalog = resources.catalog(c, now)
@@ -132,7 +133,8 @@ def snapshot(db=DB):
     for t in tasks:
         names = [
             escape(a["name"]) + (" (blocked)" if t["id"] in a["blocked"] else "")
-            for a in roster
+            + (" (Dead)" if a["status"] == "Dead" else "")
+            for a in contributors
             if t["id"] in a["work"] + a["blocked"]
         ]
         late = t["deadline"] and t["deadline"] <= now

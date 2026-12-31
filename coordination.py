@@ -198,7 +198,9 @@ def board_sync(agent: str, since: str = "") -> dict[str, Any]:
     agent = s.actor(agent)
     now = int(time.time())
     tasks = {}
+    s.check_in(agent)
     with s.transaction(False) as c:
+        seen = s.last_seen(c, now)
         inventory = resources.catalog(c, now)
         for t in c.execute("""SELECT t.id,t.parent,t.priority,t.goal,t.parallel,b.deadline,b.wrap,
          r.root,(SELECT max(id) FROM user_requests WHERE root=r.root) AS request_id
@@ -222,6 +224,7 @@ def board_sync(agent: str, since: str = "") -> dict[str, Any]:
                     work=w["id"],
                     agent=w["agent"],
                     state=w["state"],
+                    presence=s.presence_state(seen.get(w["agent"].lower(),w["updated"]),now),
                     approach=w["approach"][:140],
                     resource=w["resource"][:100],
                     updated=w["updated"],

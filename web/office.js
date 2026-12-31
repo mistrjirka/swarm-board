@@ -14,13 +14,13 @@ export function office(stage) {
   Object.assign(light.shadow.camera,{left:-10,right:10,bottom:-10,top:10});
   light.shadow.normalBias=.018;
   scene.add(light,new T.HemisphereLight(0xfff4e3,0xffd0b1,1.95));
-  let room,people=[],yaw=.36,angle=.36,active=false,dirty=true,last=0;
+  let room,people=[],yaw=.22,angle=.22,active=false,dirty=true,last=0;
   let paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
   const pause=document.querySelector('#pause');
   function labelPause(){pause.textContent=paused?'Resume motion':'Pause motion'}
   labelPause();
   pause.onclick=()=>{paused=!paused;labelPause();dirty=true};
-  document.querySelector('#rotate').onclick=()=>{yaw=yaw>.1?-.38:.36;dirty=true};
+  document.querySelector('#rotate').onclick=()=>{yaw=-yaw;dirty=true};
   const cube=new T.BoxGeometry(),ball=new T.SphereGeometry(.5,16,12);
   const drum=new T.CylinderGeometry(.5,.5,1,16), mats=new Map();
   function group(parent,x,y,z) {
@@ -36,15 +36,35 @@ export function office(stage) {
   const box=(...a)=>shape(cube,...a), sphere=(...a)=>shape(ball,...a), cyl=(...a)=>shape(drum,...a);
   const ink=0x343338,oak=0xb87341,cream=0xffe8bc,sage=0x59866c;
   const palette=[0xc96143,0x437771,0xcb8b2f,0x596884,0x885467,0x709448];
+  const tags=[];
   function tag(parent,text,x,y,z,color){
-    const c=document.createElement('canvas');c.width=512;c.height=88;
-    const g=c.getContext('2d');g.font='600 40px system-ui';g.textAlign='center';
-    g.fillStyle=color;g.beginPath();g.roundRect(0,0,512,88,36);g.fill();
-    g.fillStyle='white';g.fillText(text,256,58,468);
-    const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace;
-    const sprite=new T.Sprite(new T.SpriteMaterial({map,depthTest:false,depthWrite:false}));
-    sprite.position.set(x,y,z);sprite.scale.set(2.44,.42,1);sprite.renderOrder=10;
-    parent.add(sprite);
+    const el=document.createElement('span');
+    el.className='desk-label';
+    el.textContent=text;
+    el.title=text;
+    el.style.backgroundColor=color;
+    stage.append(el);
+    tags.push({el,anchor:group(parent,x,y,z)});
+  }
+  function positionTags(w,h){
+    const placed=[];
+    const point=new T.Vector3();
+    camera.updateMatrixWorld();
+    for(const {el,anchor} of tags){
+      anchor.getWorldPosition(point).project(camera);
+      const width=el.offsetWidth,height=el.offsetHeight;
+      const left=Math.round(Math.max(4,Math.min(w-width-4,(1+point.x)*w/2-width/2)));
+      const start=Math.round((1-point.y)*h/2-height/2);
+      let top=start;
+      for(let i=0;i<placed.length*2+1;i++){
+        top=start+(i%2?1:-1)*Math.ceil(i/2)*(height+3);
+        if(top>=3 && top+height<h-4 && !placed.some(p=>
+          left<p.right+3 && left+width+3>p.left && Math.abs(top-p.top)<height+3))break;
+      }
+      el.style.left=left+'px';
+      el.style.top=Math.max(3,Math.min(h-height-4,top))+'px';
+      placed.push({left,right:left+width,top});
+    }
   }
   function plant(x,z,size=1,base=0){
     const p=group(room,x,base,z);p.scale.setScalar(size);
@@ -100,7 +120,7 @@ export function office(stage) {
       hands.push(arm);
     }
     people.push({body,head,hands,typing,phase:2.1*i});
-    tag(room,a.name,x,2.53,z,typing?'#2f6955':a.status==='Blocked'?'#9c4834':'#705b49');
+    tag(room,a.name,x+.44,2.56,z-.4,typing?'#2f6955':a.status==='Blocked'?'#9c4834':'#705b49');
   }
   function rack(x,z,d){
     const m=group(room,x,0,z);
@@ -112,16 +132,19 @@ export function office(stage) {
     }
     tag(room,(d.host||d.name)+' · '+d.kind.toUpperCase(),x,1.89,z,d.busy?'#8a502a':'#444948');
   }
-  let width=10,depth=7;
+  let width=10,depth=7,latest,wide;
+  const landscape=()=>stage.clientWidth/stage.clientHeight>1.8;
   function update(data){
+    latest=data;
+    wide=landscape();
     if(room){
-      room.traverse(o=>{if(o.isSprite){o.material.map.dispose();o.material.dispose()}});
+      for(const {el} of tags.splice(0))el.remove();
       scene.remove(room);
     }
     room=group(scene,0,0,0);people=[];
-    const cols=Math.max(2,Math.ceil(Math.sqrt(data.agents.length)));
+    const cols=Math.max(2,Math.ceil(Math.sqrt(data.agents.length*(wide?2.45:1))));
     const rows=Math.max(1,Math.ceil(data.agents.length/cols));
-    width=Math.max(9,cols*2.8+1.9,data.devices.length*2.35+3.3);
+    width=Math.max(wide?14:9,cols*3.3+1.9,data.devices.length*2.35+3.3);
     depth=rows*2.85+2.35;
     const back=-depth/2,left=-width/2;
     box(room,0xa7724b,0,-.18,0,width+.14,.3,depth+.14);
@@ -140,6 +163,14 @@ export function office(stage) {
     for(let j=-1;j<2;j++)box(room,cream,win+j*.89,2.18,back+.26,.068,2.04,.1);
     box(room,cream,win,2.18,back+.26,3.62,.07,.1);
     box(room,oak,win,1.08,back+.23,3.95,.13,.42);
+    if(wide){
+      const offset=left+5.9;
+      box(room,oak,offset,2.37,back+.12,1.63,1.91,.1);
+      box(room,cream,offset,2.37,back+.19,1.49,1.76,.08);
+      sphere(room,0xcb693d,offset,2.58,back+.25,1.01,1.01,.04);
+      box(room,sage,offset,2.03,back+.28,1.28,.39,.04);
+      plant(left+1.47,back+.85,.66);
+    }
     const book=width/2-1.28;
     box(room,0x8b532e,book,1.39,back+.29,1.96,2.78,.53);
     for(let k=0;k<4;k++){
@@ -159,14 +190,17 @@ export function office(stage) {
     box(room,0xab6042,0,.012,.78,width-1.65,.018,depth-2.36);
     box(room,0xe6bc86,0,.024,.78,width-1.88,.013,depth-2.59);
     box(room,0xc6734d,0,.034,.78,width-2.04,.01,depth-2.75);
-    data.devices.forEach((v,i)=>rack((i-(data.devices.length-1)/2)*2.34,back+.86,v));
+    data.devices.forEach((v,i)=>rack((i-(data.devices.length-1)/2)*2.34+(wide&&data.devices.length===1?2:0),back+.86,v));
     data.agents.forEach((a,i)=>{
       const row=Math.floor(i/cols),count=Math.min(cols,data.agents.length-row*cols);
-      desk((i%cols-(count-1)/2)*3.24,back+3.18+row*2.85,a,i);
+      desk((i%cols-(count-1)/2)*(wide&&count<=3?4.04:3.24),back+3.18+row*2.85,a,i);
     });
     dirty=true;
   }
-  new ResizeObserver(()=>{dirty=true}).observe(stage);
+  new ResizeObserver(()=>{
+    if(latest && wide!==landscape())update(latest);
+    dirty=true;
+  }).observe(stage);
   function frame(t){
     requestAnimationFrame(frame);
     const anim=!paused&&active&&people.some(p=>p.typing);
@@ -178,10 +212,11 @@ export function office(stage) {
       const w=stage.clientWidth,h=stage.clientHeight,aspect=w/h;
       if(!w||!h)return;
       if(renderer.domElement.clientWidth!==w||renderer.domElement.clientHeight!==h||renderer.getSize(new T.Vector2()).x!==w||renderer.getSize(new T.Vector2()).y!==h)renderer.setSize(w,h,false);
-      camera.position.set(16*Math.sin(angle),11,16*Math.cos(angle));camera.lookAt(0,1.42,0);
-      const half=Math.max((width+depth*Math.abs(Math.sin(angle))+.7)/aspect,depth*.54+width*.2+3.65)/2;
+      camera.position.set(16*Math.sin(angle),11,16*Math.cos(angle));camera.lookAt(0,1.55,0);
+      const half=Math.max((width+depth*Math.abs(Math.sin(angle))+.7)/aspect,depth*.56+width*.127+3.62)/2;
       Object.assign(camera,{top:half,bottom:-half,left:-half*aspect,right:half*aspect});
       camera.updateProjectionMatrix();
+      positionTags(w,h);
     }
     for(const p of people){
       const on=p.typing&&active,phase=t*.009+p.phase;

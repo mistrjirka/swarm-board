@@ -38,6 +38,7 @@ def setup():
             "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, ts DEFAULT CURRENT_TIMESTAMP,kind,agent,target,reply,body)"
         )
 
+        c.execute("CREATE INDEX IF NOT EXISTS event_activity ON events(agent,ts)")
         # Also cover already-running clients that still write literal "all".
         # Do not rewrite history or move anyone's read cursor.
         c.execute("""
@@ -254,6 +255,7 @@ async def role(ctx: Context, agent: str, role: str) -> dict[str, Any]:
     result = coordination.role(agent, seat)
     bound_role = result["role"]
     swarm.bound_agent = result["agent"]
+    swarm.check_in(swarm.bound_agent)
     subscribe(ctx, swarm.bound_agent, result.pop("channel_after"))
     return result
 
@@ -296,6 +298,7 @@ async def read(
         result = await wait_for_posts(
             agent, after, mentions_only, min(wait_seconds or wait or 0, 30)
         )
+    swarm.check_in(agent)
     direct = [
         row["id"]
         for row in result

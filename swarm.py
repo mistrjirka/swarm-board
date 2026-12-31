@@ -11,6 +11,7 @@ from typing import Any, Literal
 DB = Path.home() / ".local/state/lab-board/board.sqlite"
 REVIEW = 7200
 GRACE = 900
+PRESENCE_TIMEOUT = 3600
 
 
 def setup(path):
@@ -22,6 +23,8 @@ def setup(path):
     DB = path
     with closing(sqlite3.connect(DB, timeout=10)) as db:
         db.executescript("""
+  CREATE TABLE IF NOT EXISTS agent_seen(
+    agent TEXT PRIMARY KEY COLLATE NOCASE, seen INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS tasks(
    id INTEGER PRIMARY KEY, parent INTEGER REFERENCES tasks(id), creator TEXT NOT NULL,
    goal TEXT NOT NULL, check_result TEXT NOT NULL, priority INTEGER NOT NULL,
@@ -672,18 +675,46 @@ def task_close(
         return result
 
 
+def check_in(agent):
+    """Only explicit agent calls count. Never refresh from a background listener."""
+    if agent:
+        with transaction() as c:
+            c.execute("""INSERT INTO agent_seen(agent,seen) VALUES(?,?)
+                ON CONFLICT(agent) DO UPDATE SET seen=excluded.seen
+                WHERE agent_seen.seen < excluded.seen""", (agent, int(time.time())))
+
+
+def last_seen(c, now):
+    # Include messages and claims from older clients that predate check-ins.
+    return {row[0].lower(): row[1] for row in c.execute("""
+        SELECT lower(agent), max(seen) FROM (
+            SELECT agent,seen FROM agent_seen
+            UNION ALL SELECT agent,updated FROM work
+            UNION ALL SELECT agent,unixepoch(max(ts)) FROM events
+                WHERE ts<=datetime(?, 'unixepoch') GROUP BY agent
+        ) WHERE seen<=? GROUP BY lower(agent)""",(now,now))}
+
+
+def presence_state(seen, now):
+    return "dead" if now - seen >= PRESENCE_TIMEOUT else "recent"
+
+
 def presence() -> list[dict]:
-    """Reported active work, planned resources and review times. Stale after 135 minutes. No hardware telemetry or locks."""
+    """Agent presence is dead after an hour of silence. last_seen is Unix time. Claim state and stale (135 minutes since work update) are independent. Verify actual jobs before recovery."""
     with transaction(False) as c:
-        return [
-            dict(r, **timing(c, r["task"], int(time.time())))
-            for r in c.execute(
-                """SELECT w.id AS work,w.agent,w.task,w.state,w.resource,w.updated,r.due AS review_due,
-   (? - w.updated >= ?) AS stale FROM work w JOIN reviews r USING(agent)
-   WHERE w.state IN ('working','blocked') ORDER BY w.agent,w.id""",
-                (int(time.time()), REVIEW + GRACE),
-            )
-        ]
+        now = int(time.time())
+        seen = last_seen(c, now)
+        result = []
+        for r in c.execute(
+            """SELECT w.id AS work,w.agent,w.task,w.state,w.resource,w.updated,r.due AS review_due,
+            (? - w.updated >= ?) AS stale FROM work w LEFT JOIN reviews r USING(agent)
+            WHERE w.state IN ('working','blocked') ORDER BY w.agent,w.id""",
+            (now, REVIEW + GRACE),
+        ):
+            last = seen.get(r["agent"].lower(), r["updated"])
+            result.append(dict(r, last_seen=last, presence=presence_state(last,now),
+                               **timing(c, r["task"], now)))
+        return result
 
 
 def review(agent: str, summary: str) -> dict[str, Any]:
