@@ -39,7 +39,7 @@ def check_skins(page):
     page.wait_for_selector('[data-skin="body"]', timeout=5000)
     assert oak.get_attribute("data-skin") == "body"
     assert page.locator("[data-skin]").count() == 1
-    oak.click()
+    oak.click(button="right")
     page.set_input_files("#skin-file", dict(model, buffer=b"bad"))
     page.click("#skin-save")
     page.wait_for_selector("#skin-status:has-text('binary')", timeout=3000)
@@ -59,6 +59,9 @@ def main():
     with ExitStack() as stack:
         home = stack.enter_context(tempfile.TemporaryDirectory())
         # Keep the browser cache in the real home while isolating the board server.
+        import dashboard_auth
+        dashboard_auth.PASSWORD = Path(home) / ".local/state/lab-board/dashboard.scrypt"
+        dashboard_auth.save("test-password-1234")
         import chat
         import swarm
 
@@ -90,6 +93,10 @@ def main():
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(url)
+        assert "Check offline search" not in page.content()
+        assert page.request.get(url + "events").status == 401
+        page.fill("input[name=password]", "test-password-1234")
+        page.click("form button")
         page.wait_for_selector('[data-activity="typing"]', timeout=15000)
         first = page.locator("#clock").inner_text()
         page.wait_for_function(
@@ -126,7 +133,7 @@ def main():
         stage = page.locator("#stage")
         desks = stage.get_attribute("data-desks")
         assert int(desks) >= 2
-        assert stage.locator("[data-activity]").first.bounding_box()["height"] <= 19
+        assert stage.locator("[data-activity]").first.bounding_box()["height"] <= 23
         check_skins(page)
         chat.post("Ash", "private message sample", "Oak")
         chat.post("Oak", "reply", "Ash")
@@ -135,7 +142,7 @@ def main():
         )
         assert stage.get_attribute("data-desks") == desks
         assert page.locator('[data-skin="head"][data-activity="talking"]').count() == 1
-        assert "private message sample" not in page.content()
+        assert "private message sample" in page.content()
         swarm.task_update("Oak", w, "blocked", "waiting")
         page.wait_for_selector(f'#stage[data-moving="{t}"]', timeout=8000)
         page.wait_for_selector("#stage[data-moving]", state="detached", timeout=12000)
@@ -143,9 +150,18 @@ def main():
         page.set_viewport_size({"width": 390, "height": 864})
         page.wait_for_timeout(500)
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
-        page.locator('[data-skin="head"]').click(timeout=4000)
+        page.locator('[data-skin="head"]').click(button="right",timeout=4000)
         page.click("#skin-reset")
         page.wait_for_selector("[data-skin]", state="detached", timeout=3000)
+        page.locator("button.desk-label", has_text="Oak").click()
+        assert "Check offline search" in page.inner_text("#detail")
+        page.click('[data-tab="activity"]')
+        page.locator("#timeline [data-type=message]", has_text="private message sample").first.click()
+        assert "private message sample" in page.inner_text("#detail")
+        dashboard_auth.save("replacement-test-password")
+        page.wait_for_selector("input[name=password]", timeout=12000)
+        assert "private message sample" not in page.content()
+        assert page.request.get(url+"events").status == 401
         assert not errors, errors
         print(
             "PASS skins, seats, coffee, clock, conversation, card transfer, mobile layout and palm clearance",

@@ -11,6 +11,7 @@ while [ -L "$file" ]; do
 done
 root=$(cd "$(dirname "$file")/.." && pwd -P)
 case "$0" in
+    */swarm-board) script=dashboard_auth.py ;;
     */lab-gpu) script=lab-gpu ;;
     */lab-dashboard) script=dashboard.py ;;
     */lab-watch) script=chat.py; set -- --watch "$@" ;;

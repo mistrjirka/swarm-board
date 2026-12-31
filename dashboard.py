@@ -12,6 +12,8 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from urllib.parse import parse_qs
+import dashboard_auth as auth
 import resources
 import swarm
 
@@ -19,6 +21,7 @@ DB = Path.home() / ".local/state/lab-board/board.sqlite"
 WEB = Path(__file__).with_name("web")
 ASSETS = {
     "/style.css": "text/css",
+    "/details.js": "text/javascript",
     "/app.js": "text/javascript",
     "/office.js": "text/javascript",
     "/skins.js": "text/javascript",
@@ -86,12 +89,20 @@ def snapshot(db=DB):
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2)) as c:
         c.row_factory = sqlite3.Row
         c.execute("BEGIN")
-        tasks = [
-            dict(t)
-            for t in c.execute("""SELECT t.id,t.parent,substr(t.goal,1,400) goal,d.deadline,t.priority
-            FROM tasks t JOIN windows d ON t.id=d.id WHERE t.closed IS NULL
-            ORDER BY t.priority DESC,d.deadline IS NULL,d.deadline,t.id""")
-        ]
+        tasks = [dict(t) for t in c.execute("""
+            SELECT t.id,t.parent,r.root,t.goal,t.check_result,t.conclusion,t.closed,d.deadline
+            FROM tasks t JOIN windows d ON t.id=d.id JOIN task_roots r ON r.id=t.id
+            WHERE t.closed IS NULL OR t.closed>?
+            ORDER BY t.priority DESC,d.deadline IS NULL,d.deadline,t.id""", (now-3600,))]
+        work = [dict(w) for w in c.execute("""
+            SELECT w.id,w.agent,w.task,w.state,w.updated,w.note,w.approach
+            FROM work w JOIN tasks t ON w.task=t.id
+            WHERE t.closed IS NULL OR t.closed>? ORDER BY w.updated DESC""", (now-3600,))]
+        messages = [dict(m) for m in c.execute("""
+            SELECT id,agent,target,body,unixepoch(ts) AS updated,
+                ts>datetime(?, 'unixepoch') AS recent FROM events
+            WHERE kind='message' AND agent<>'lab-board-clock'
+            ORDER BY id DESC LIMIT 60""", (now-CHAT_WINDOW,))]
         agents = {}
         for w in c.execute(
             """SELECT w.id,w.agent,w.task,w.state,w.updated,d.deadline FROM work w
@@ -186,6 +197,8 @@ def snapshot(db=DB):
     )
     queue = ""
     for t in tasks:
+        if t["closed"] is not None:
+            continue
         names = [
             escape(a["name"])
             + (" (blocked)" if t["id"] in a["blocked"] else "")
@@ -219,12 +232,14 @@ def snapshot(db=DB):
         for name, n, first, last in inbox
     )
     return dict(
+        details=dict(tasks=tasks, work=work, messages=messages,
+                     team=contributors, devices=devices),
         metrics=metrics,
         people=people or "<p>No recent contributors</p>",
         queue=queue,
         equipment=equipment or "<p>No resources registered for open tasks.</p>",
         receipts=receipts,
-        tasks=f"Open tasks · {len(tasks)}",
+        tasks=f"Open tasks · {sum(t["closed"] is None for t in tasks)}",
         pending=f"Pending receipts · {sum(r[1] for r in inbox)}",
         scene=dict(
             cards=cards,
@@ -270,7 +285,7 @@ class Feed:
     def run(self):
         while True:
             try:
-                frame = json.dumps(snapshot(), separators=(",", ":")).encode()
+                frame = json.dumps({k:v for k,v in snapshot().items() if k in ("scene","details","pending","receipts")}, separators=(",", ":")).encode()
             except sqlite3.Error:
                 frame = b'{"offline":true}'
             with self.condition:
@@ -279,14 +294,18 @@ class Feed:
                     self.condition.notify_all()
             time.sleep(1)
 
-    def send(self, stream):
+    def send(self, stream, token):
         previous = None
         while True:
             with self.condition:
                 changed = self.condition.wait_for(
-                    lambda: self.frame != previous, timeout=15
+                    lambda: self.frame != previous, timeout=3
                 )
                 previous = self.frame
+            if not sessions.valid(token):
+                stream.write(b"event: expired\ndata: {}\n\n")
+                stream.flush()
+                return
             stream.write(
                 b"data: " + previous + b"\n\n" if changed else b": keepalive\n\n"
             )
@@ -294,10 +313,11 @@ class Feed:
 
 
 feed = Feed()
+sessions = auth.Sessions()
 
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
+    def valid_host(self):
         address = self.connection.getsockname()[0]
         hosts = {address}
         if address == "127.0.0.1":
@@ -310,8 +330,55 @@ class Handler(BaseHTTPRequestHandler):
         allowed = {f"{host}:{port}" for host in hosts}
         if port == 80:
             allowed.update(hosts)
-        if self.headers.get("Host", "").lower() not in allowed:
+        return self.headers.get("Host", "").lower() in allowed
+
+    def sign_in(self, message="", status=200):
+        locked = not auth.version()
+        if locked:
+            message = "Dashboard locked. Run swarm-board update-password on the host."
+        page = (WEB / "login.html").read_text().replace("@@notice@@", message)
+        self.page(page.replace("@@hidden@@", "hidden" if locked else "").encode(),
+                  "text/html; charset=utf-8", status)
+
+    def do_POST(self):
+        if not self.valid_host() or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             return self.send_error(403)
+        if self.headers.get("Origin", "http://" + self.headers["Host"]) != "http://" + self.headers["Host"]:
+            return self.send_error(403)
+        token = auth.cookie(self.headers)
+        if self.path == "/logout":
+            sessions.logout(token)
+            token = None
+        elif self.path == "/login":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                if not 0 < length <= 4096 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                    return self.send_error(400)
+                self.connection.settimeout(10)
+                password = parse_qs(self.rfile.read(length).decode(), max_num_fields=1)["password"][0]
+                token = sessions.login(password, self.client_address[0])
+            except (ValueError, KeyError):
+                return self.send_error(400)
+            except TimeoutError:
+                return self.sign_in("Too many attempts. Try again in a minute.", 429)
+            if not token:
+                return self.sign_in("Incorrect password.", 401)
+        else:
+            return self.send_error(404)
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Set-Cookie", f"swarm_session={token or ''}; HttpOnly; SameSite=Strict; Path=/; Max-Age={auth.TTL if token else 0}")
+        self.end_headers()
+
+    def do_GET(self):
+        if not self.valid_host():
+            return self.send_error(403)
+        token = auth.cookie(self.headers)
+        if self.path not in ASSETS and not sessions.valid(token):
+            if self.path == "/":
+                return self.sign_in()
+            return self.send_error(401)
         if self.path == "/events":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -320,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             try:
                 self.connection.settimeout(20)
-                feed.send(self.wfile)
+                feed.send(self.wfile, token)
             except (TimeoutError, ConnectionError):
                 pass
             return
@@ -335,12 +402,15 @@ class Handler(BaseHTTPRequestHandler):
             mime = "text/html; charset=utf-8"
         else:
             return self.send_error(404)
-        self.send_response(200)
+        self.page(page, mime)
+
+    def page(self, page, mime, status=200):
+        self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Cache-Control", "no-store")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; connect-src 'self' blob:; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'",
+            "default-src 'self'; connect-src 'self' blob:; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
         )
         self.send_header("Content-Length", str(len(page)))
         self.end_headers()
@@ -353,7 +423,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--host",
         default="127.0.0.1",
-        help="IPv4 bind address. 0.0.0.0 exposes task data without authentication.",
+        help="IPv4 bind address. Use a trusted private network for HTTP.",
     )
     args = parser.parse_args()
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:

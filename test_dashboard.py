@@ -111,3 +111,29 @@ class DashboardTest(unittest.TestCase):
                     )
             finally:
                 chat.state, swarm.DB = old
+
+
+class SessionTest(unittest.TestCase):
+    def test_password_rotation_and_expiry(self):
+        import dashboard_auth as auth
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = root / "dashboard.scrypt"
+        self.enterContext(patch.object(auth, "PASSWORD", path))
+        sessions = auth.Sessions()
+        self.assertIsNone(sessions.login("example-password", "local"))
+        auth.save("example-password")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(b"example-password", path.read_bytes())
+        self.assertIsNone(sessions.login("wrong", "local"))
+        token = sessions.login("example-password", "local")
+        self.assertTrue(sessions.valid(token))
+        sessions.logout(token)
+        self.assertFalse(sessions.valid(token))
+        with patch.object(auth.time, "monotonic", return_value=100):
+            token = sessions.login("example-password", "local")
+        with patch.object(auth.time, "monotonic", return_value=100 + auth.TTL):
+            self.assertFalse(sessions.valid(token))
+        token = sessions.login("example-password", "local")
+        auth.save("different-password")
+        self.assertFalse(sessions.valid(token))

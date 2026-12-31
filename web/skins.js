@@ -76,7 +76,7 @@ async function decode({file,part}){
 export function animateSkin(person,state,seconds){
   const skin=person.skin;
   if(!skin)return;
-  if(skin.part==='body')skin.root.position.y=state==='walk'||person.standing?-.84:-.64;
+  if(skin.part==='body')skin.root.position.y=state==='walk'?-.84:-.64;
   const clip=skin.clips.get(state)??skin.clips.get('idle');
   if(clip!==skin.clip){
     skin.mixer.stopAllAction();
@@ -151,8 +151,8 @@ export function skinPicker(redraw){
     }
     for(const p of people){
       const label=p.label.el;
-      label.title='Change skin for '+p.name;
-      label.onclick=()=>show(p.name);
+      label.title=p.name+' · Right-click to change skin';
+      label.oncontextmenu=e=>{e.preventDefault();show(p.name)};
       if(!entries.has(p.name)){
         const entry={};
         entries.set(p.name,entry);

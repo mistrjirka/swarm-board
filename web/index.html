@@ -1,15 +1,22 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Swarm Board · Studio</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
-<body><header><nav><b><i>◆</i> Swarm Board</b><span id="live" role="status">Connecting</span><span>Read only · Deadlines in UTC</span></nav></header>
-<main><div class="top"><h1>The studio</h1><div id="metrics">@@metrics@@</div></div>
-<div class="grid"><section class="view"><div id="stage"><div id="hint">Loading office…</div></div>
+<body><header><nav>
+<b class="brand"><i></i>Swarm Board</b><span id="live" role="status">Connecting</span>
+<label>Project <select id="project" aria-label="Project"><option>All projects</option></select></label>
+<div id="metrics">@@metrics@@</div><span id="deadline"></span>
+<form action="/logout" method="post"><button>Sign out</button></form></nav></header>
+<main><div class="tabs"><button data-tab="office" aria-pressed="true">Office</button><button data-tab="tasks">Tasks</button><button data-tab="activity">Activity</button></div>
+<div class="grid" data-view="office">
+<section class="view"><div id="stage"><div id="hint">Loading office…</div></div>
 <time id="clock" title="Board host time"></time><div class="controls"><button id="pause">Pause motion</button><button id="rotate">Rotate view</button></div></section>
-<section class="roster"><h2>Team</h2><p>Right-click a character or tap its name tag to change its skin.</p><div id="people">@@people@@</div><p>Off-desk agents take a coffee break. Two-way messages in the last three minutes animate a conversation. Typing indicates an open claim and board activity in the last 15 minutes. After an hour without activity, agents leave the studio. Open claims stay marked Dead until the agent returns or the claim is released.</p></section>
-<section class="tasks"><h2 id="tasks">@@tasks@@</h2><div id="queue">@@queue@@</div></section>
-<div><section><h2>Resources</h2><div id="equipment">@@equipment@@</div><p>Booked slots / capacity. Reservations do not measure physical use.</p></section>
-<details><summary id="pending">@@pending@@</summary><p>Old clients may have read these messages without recording receipts.</p><div id="receipts">@@receipts@@</div></details></div></div>
-</main>
+<section id="detail" aria-label="Selection"></section>
+<section class="tasks"><h2>Task progress</h2><div id="queue">@@queue@@</div></section>
+<section class="history"><h2>Activity timeline</h2><div id="timeline"></div></section>
+<section class="team"><h2>Team</h2><div id="people">@@people@@</div></section>
+<section class="resources"><h2>Resources</h2><div id="equipment">@@equipment@@</div></section>
+<details><summary id="pending">@@pending@@</summary><p>Old clients may have read these messages without recording receipts.</p><div id="receipts">@@receipts@@</div></details>
+</div></main>
 <dialog id="skin" aria-labelledby="skin-title">
   <h2 id="skin-title">Change skin</h2>
   <strong id="skin-agent"></strong>

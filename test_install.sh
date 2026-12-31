@@ -20,7 +20,7 @@ git ls-files | while IFS= read -r path; do
     cp -P "$path" "$tmp/clean checkout/$path"
 done
 cd "$tmp/clean checkout"
-./install.sh
+./install.sh </dev/null
 test -s "$HOME/.local/state/lab-board/board.sqlite"
 old="$HOME/.claude/skills/lab-board/SKILL.md"
 test -L "$old"
@@ -41,7 +41,7 @@ for skills in .agents/skills .claude/skills .gemini/config/skills .pi/agent/skil
 done
 grep -qx 'previous local guide' "$HOME"/.local/state/lab-board/skill-backup.*/SKILL.md
 url=$(grep '^http://' "$tmp/start.log")
-curl -fsS "$url" | grep -q 'Open tasks · 0'
+curl -fsS "$url" | grep -q 'Dashboard locked'
 "$HOME/.local/bin/lab-board" --init
 "$HOME/.local/bin/lab-gpu" --help >/dev/null
 "$HOME/.local/bin/lab-watch" worker --help >/dev/null
