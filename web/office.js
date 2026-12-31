@@ -693,7 +693,8 @@ export function office(stage,choose) {
       box(m,0x242b2c,-.12,.24+.35*i,.49,.59,.08,.04);
       sphere(m,d.busy?0x9fe681:0xf5c777,.365,.24+.35*i,.49,.09,.09,.06);
     }
-    tag(room,d.kind.toUpperCase()+' · '+(d.host||d.name)+' · '+d.bookings.length+'/'+d.capacity,x+.73,.89,z+.63,d.busy?'#774621':'#444948');
+    const title=[d.kind.toUpperCase(),d.status,d.host||d.name].join(' · ');
+    tag(room,title,x+.73,.89,z+.63,d.busy?'#774621':'#444948');
     const label=tags.at(-1).el;
     label.dataset.type='device';
     label.dataset.key=d.name;

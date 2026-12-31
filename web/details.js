@@ -134,10 +134,16 @@ export function inspector(onScene,onSelect,skin){
     }else if(type==='device'){
       const d=devices.find(d=>d.name===id);
       if(d){
-        heading(d.kind.toUpperCase(),d.bookings.length?'Booked':'Free');
+        const lock=d.lock;
+        const state=lock?.held?'Locked':d.bookings.length?'Booked':'Unbooked';
+        heading(d.kind.toUpperCase(),state);
         box.append(node('strong',id),node('p',(d.host||'Unlabelled host')+' · '+d.location),
-          node('h3',d.bookings.length+' / '+d.capacity+' slots reserved'),
+          node('h3',d.bookings.length+' / '+d.capacity+' slots reserved on the board'),
           node('p',d.sample?d.sample.free_mib+' MiB free · '+(d.sample.busy??'—')+'% load':'No live telemetry'));
+        if(lock){
+          const label=lock.held===null?'Host lock unknown':lock.held?'Host lock held':'Host lock clear';
+          box.append(node('p',label+(lock.waiting===null?'':' · '+lock.waiting+' waiting')));
+        }
         for(const b of d.bookings){
           const w=work.find(w=>w.id===b.work);
           const title='W'+b.work+' · '+b.agent+' until '+date(b.until);
@@ -171,7 +177,7 @@ export function inspector(onScene,onSelect,skin){
       return {...a,title:w?(w.approach.length>=12?w.approach:tasks.find(t=>t.id===w.task).goal):'',quote:a.chatting&&m?{id:m.id,target:m.target,text:short(m.body,32)}:null};
     });
     const display={...scene,agents,cards:tasks.map(t=>({...cards.get(t.id),title:t.goal})),
-      devices:devices.map(d=>({...d,busy:!!d.bookings.length}))};
+      devices};
     if(!selection||!selection.id||selection.id==='undefined'){
       const a=agents.find(a=>a.status==='Working')||agents[0];
       selection=a?{type:'agent',id:a.name}:{type:'task',id:String(tasks[0]?.id)};
@@ -201,7 +207,7 @@ export function inspector(onScene,onSelect,skin){
         node('time',when(item.updated)),node('div',short(item.note||item.approach,120),'body')));
     }
     el('people').replaceChildren(...team.map(a=>row('agent',a.name,a.name,badge(a.status),since(a.last))));
-    el('equipment').replaceChildren(...devices.map(d=>row('device',d.name,d.name+' · '+d.location,badge(d.kind.toUpperCase()),d.bookings.length+'/'+d.capacity)));
+    el('equipment').replaceChildren(...devices.map(d=>row('device',d.name,d.name+' · '+d.location,badge(d.kind.toUpperCase()),d.status)));
     if(!devices.length)el('equipment').append(node('p','No registered resources.'));
     renderDetail();
     onScene(display);

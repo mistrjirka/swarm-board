@@ -94,6 +94,18 @@ Check `granted` and the real host lock before running. After the job stops, call
 
 Registrations cover a task and its siblings under the same root. Reuse the same machine and device names across projects to avoid double booking. You can also register CPU sets, GPUs, Apple Neural Engines, simulators or licenses. Optional [GPU telemetry](PORTABLE.md#observing-gpus-on-the-board-host) requires a local `devices.json`.
 
+### Show a local lock queue on Linux
+
+If a runner uses `flock`, you can show its queue even when it runs without a board booking. On the board host, map the registered resource key to the runner’s existing lock file in `~/.config/swarm-board/locks.json`.
+
+```json
+{"studio/accel0": "~/.cache/my-runner/device.lock"}
+```
+
+The rack shows **Locked** and the number of waiting processes. Click it to see board bookings separately. A job can hold the lock during setup or cleanup, so this does not measure chip utilization.
+
+The board reads Linux’s `/proc/locks` and never takes the lock. A missing file or unavailable lock table gives **Lock unknown**. Remote resources and macOS installations can continue using board bookings.
+
 ## Update or stop
 
 - Run `git pull --ff-only` and `./install.sh`. Restart MCP clients and the dashboard. The installer preserves replaced guides in `~/.local/state/lab-board/skill-backup.*`.

@@ -170,9 +170,21 @@ def snapshot(db=DB):
                 and 0 <= now - sample["ts"] <= 150
                 and sample["free_mib"] is not None
             )
+            lock = item.get("lock")
+            booked = len(item["reservations"])
+            status = f"{booked}/{item['capacity']}"
+            if lock and lock["held"]:
+                status = "Locked"
+                if lock["waiting"]:
+                    status += f" · {lock['waiting']} waiting"
+            elif lock and lock["held"] is None and not booked:
+                status = "Lock unknown"
             devices.append(
                 dict(
                     name=key,
+                    lock=lock,
+                    status=status,
+                    busy=bool(booked or (lock and lock["held"])),
                     **resources.location(key),
                     kind=item["kind"],
                     capacity=item["capacity"],
@@ -227,7 +239,7 @@ def snapshot(db=DB):
         machine = escape(d["host"] or "No machine label")
         equipment += f"""<article><em>{escape(d["kind"].upper())}</em><div><strong>{escape(d["name"])}</strong>
             <small>{machine} · {d["location"]} to board · {roots}</small><small>{usage}</small><small>{"<br>".join(slots) or "No board bookings"}</small></div>
-            <span>{len(d["bookings"])}/{d["capacity"]}</span></article>"""
+            <span>{d["status"]}</span></article>"""
     receipts = "".join(
         f"<article><div>{escape(name)}<small>{first} to {last}</small></div><b>{n}</b></article>"
         for name, n, first, last in inbox
@@ -262,7 +274,7 @@ def snapshot(db=DB):
                     host=d["host"],
                     location=d["location"],
                     kind=d["kind"],
-                    busy=bool(d["bookings"]),
+                    busy=d["busy"],
                 )
                 for d in devices
             ],

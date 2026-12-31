@@ -1,5 +1,8 @@
 """Task-tree membership for shared resources. Registration never configures a probe."""
 
+import json
+import os
+from pathlib import Path
 import re
 import socket
 import time
@@ -140,6 +143,56 @@ def resource_register(
         )
 
 
+LOCK_CONFIG = Path.home() / ".config/swarm-board/locks.json"
+LOCK_TABLE = Path("/proc/locks")
+
+
+def lock_counts(lines):
+    """Count granted and queued flock requests by filesystem and inode."""
+    counts = {}
+    for line in lines:
+        fields = line.split()
+        waiting = fields[1:2] == ["->"]
+        record = fields[2 if waiting else 1:]
+        if len(record) < 5 or record[0] != "FLOCK":
+            continue
+        try:
+            major, minor, inode = record[4].split(":")
+            key = int(major, 16), int(minor, 16), int(inode)
+        except ValueError:
+            continue
+        state = counts.setdefault(key, dict(held=False, waiting=0))
+        if waiting:
+            state["waiting"] += 1
+        else:
+            state["held"] = True
+    return counts
+
+
+def observe_locks(inventory):
+    """Only operator-configured local paths. Never open or acquire the lock."""
+    try:
+        paths = json.loads(LOCK_CONFIG.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(paths, dict):
+        return
+    counts = None
+    for name, item in inventory.items():
+        if item["location"] != "local" or name not in paths:
+            continue
+        item["lock"] = dict(held=None, waiting=None)
+        try:
+            st = Path(paths[name]).expanduser().stat()
+            if counts is None:
+                with LOCK_TABLE.open() as table:
+                    counts = lock_counts(table)
+        except (OSError, ValueError, TypeError, RuntimeError):
+            continue
+        key = os.major(st.st_dev), os.minor(st.st_dev), st.st_ino
+        item["lock"] = counts.get(key, dict(held=False, waiting=0))
+
+
 def catalog(c, now, root=None):
     import hardware as hw
 
@@ -159,11 +212,13 @@ def catalog(c, now, root=None):
                 offers=hw.offers(c, now, device=name),
             )
         result[name]["roots"].append(row["root"])
-    return {k: v for k, v in result.items() if root is None or root in v["roots"]}
+    selected = {k: v for k, v in result.items() if root is None or root in v["roots"]}
+    observe_locks(selected)
+    return selected
 
 
 def resource_status(task: int | None = None) -> dict[str, Any]:
-    """List task-tree resources, global bookings and pending transfers. Omit task to discover shared keys. Configured GPU names are optional operator inventory. No booking proves physical use."""
+    """List task-tree resources, global bookings and pending transfers. Omit task to discover shared keys. Configured GPU names are optional operator inventory. Optional lock.held and lock.waiting describe a local host queue separately from bookings. Neither measures utilization."""
     import hardware as hw
 
     with s.transaction(False) as c:

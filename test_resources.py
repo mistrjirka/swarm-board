@@ -1,3 +1,6 @@
+import json
+import os
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -6,6 +9,7 @@ from unittest.mock import patch
 
 import chat
 import coordination
+import dashboard
 import hardware as hw
 import observe
 import resources as r
@@ -23,6 +27,67 @@ class ResourceTest(unittest.TestCase):
         self.child = s.task_create("A", "child", "check", parent=self.a)["task"]
         self.w = s.task_claim("A", self.child, "first")["work"]
         self.v = s.task_claim("B", self.b, "second")["work"]
+
+    def test_host_queue_separate_from_bookings(self):
+        folder = s.DB.parent
+        lock = folder / "queue.lock"
+        lock.touch()
+        st = lock.stat()
+        key = f"{os.major(st.st_dev):x}:{os.minor(st.st_dev):x}:{st.st_ino}"
+        table = folder / "locks"
+        config = folder / "locks.json"
+        config.write_text(json.dumps({name: str(lock) for name in ("desk/npu", "otherhost/npu")}))
+        self.enterContext(patch.object(r, "LOCK_CONFIG", config))
+        self.enterContext(patch.object(r, "LOCK_TABLE", table))
+        self.enterContext(patch.object(r.socket, "gethostname", return_value="desk"))
+        for host in ("desk", "otherhost"):
+            r.resource_register("A", self.a, "npu", "npu", host=host)
+
+        def snapshot():
+            frame = dashboard.snapshot(s.DB)
+            self.assertNotIn(str(lock), json.dumps(frame))
+            return frame["details"]["devices"][0]
+
+        self.assertEqual(snapshot()["status"], "Lock unknown")
+        table.write_text(
+            f"7: FLOCK ADVISORY WRITE 31 {key} 0 EOF\n"
+            f"7: -> FLOCK ADVISORY WRITE 32 {key} 0 EOF\n"
+            f"7:  -> FLOCK ADVISORY WRITE 33 {key} 0 EOF\n"
+            f"9: -> FLOCK ADVISORY WRITE 34 ff:ff:{st.st_ino} 0 EOF\n"
+        )
+        view = r.resource_status(self.child)["resources"]
+        self.assertNotIn("lock", view["otherhost/npu"])
+        self.assertEqual(view["desk/npu"]["lock"], {"held": True, "waiting": 2})
+        device = snapshot()
+        self.assertTrue(device["busy"])
+        self.assertEqual(device["bookings"], [])
+        self.assertEqual(device["status"], "Locked · 2 waiting")
+        hw.gpu_reserve("A", self.w, "desk/npu", "test", 2)
+        self.assertEqual(len(snapshot()["bookings"]), 1)
+        table.write_text("")
+        self.assertEqual(snapshot()["status"], "1/1")
+        lock.unlink()
+        self.assertIsNone(snapshot()["lock"]["held"])
+        self.assertFalse(lock.exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux flock reporting")
+    def test_actual_lock_lifetime(self):
+        import fcntl
+
+        config = s.DB.parent / "locks.json"
+        config.write_text(json.dumps({"desk/bench": str(s.DB.parent / "bench.lock")}))
+        self.enterContext(patch.object(r, "LOCK_CONFIG", config))
+        self.enterContext(patch.object(r.socket, "gethostname", return_value="desk"))
+        r.resource_register("A", self.a, "desk/bench", "simulator")
+
+        def held():
+            return r.resource_status(self.a)["resources"]["desk/bench"]["lock"]["held"]
+
+        with (s.DB.parent / "bench.lock").open("w") as stream:
+            self.assertIs(held(), False)
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            self.assertIs(held(), True)
+        self.assertIs(held(), False)
 
     def test_remote_labels(self):
         with patch("resources.socket.gethostname", return_value="desk.local"):
