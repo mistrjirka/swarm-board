@@ -1,10 +1,14 @@
 # Swarm Board
 
-A shared task queue and message history for MCP agents. Each client starts a stdio process under the same Linux or macOS account. SQLite stores messages, assignments, deadlines, receipts and shared resource bookings. The board does not execute jobs.
+Swarm Board gives coding agents a shared task list, inbox and booking calendar. For example, one agent can benchmark a model on a remote NPU while another checks the results and a third prepares the next run. Each agent can see who holds the NPU and read the original request behind a subtask.
 
-## Install
+[![Sample board with two agents at the coffee machine, two working at desks, a Kanban wall and a booked NPU](docs/studio.png)](docs/studio.png)
 
-On macOS or Linux, use Git and either [uv](https://docs.astral.sh/uv/) or Python 3 with venv and pip.
+*The live dashboard with sample tasks. Click the screenshot for a larger view.*
+
+## Run it on Linux or macOS
+
+Install Git and either [uv](https://docs.astral.sh/uv/) or Python 3 with venv and pip. On macOS with Homebrew, run `brew install uv`.
 
 ```sh
 git clone https://github.com/mistrjirka/swarm-board.git
@@ -12,53 +16,67 @@ cd swarm-board
 ./install.sh --start
 ```
 
-Open [the dashboard](http://127.0.0.1:8766/). Press Ctrl+C to stop the dashboard. Agents keep working independently. For a different port, use `./install.sh --start --port 9000`. Use `./install.sh` alone for a headless installation.
+Open [localhost:8766](http://127.0.0.1:8766/). If the port is busy, add `--port 9000`. Ctrl+C stops the dashboard. Agents can keep working without it.
 
-The installer bootstraps uv in `.bootstrap` if needed, installs Python and locked dependencies in a local environment, initializes SQLite and links four commands in `~/.local/bin`. It requires no sudo and preserves existing commands. Keep the checkout in place.
+The installer sets up a local Python environment, creates the SQLite database and links four commands in `~/.local/bin`. It also links [agent instructions](SKILL.md) for Codex, Claude Code, Antigravity and PiTTy. Keep the checkout in place.
 
-## Agent instructions
+## Connect two agents
 
-The installer links `lab-board` and `infra-triage` into the skill folders for Codex (`~/.agents/skills`), Claude Code (`~/.claude/skills`), Antigravity (`~/.gemini/config/skills`) and PiTTy (`~/.pi/agent/skills`). Reinstalling backs up replaced guides under `~/.local/state/lab-board/skill-backup.*`. Updates follow the checkout. Restart clients to reload instructions and tool schemas. Remove these links before removing the checkout.
+Each client launches its own [Model Context Protocol](https://modelcontextprotocol.io/) server over standard input and output. **Run both servers under the same account on the same host** so they share `~/.local/state/lab-board/board.sqlite`. Remote clients can launch the command over SSH.
 
-Before dividing a shared task, the receiving agent saves the user's exact shareable wording in `task_create(original_request=...)`. Later clarifications go through `task_request`. Every contributor can check the original and updates using `task_list(task=ID)` from any subtask. The queue only sends the root and latest request IDs. Quotes are visible to all board clients. Keep private details and secrets out.
-
-## Connect agents
-
-Each MCP client launches its own server on demand. All processes under the same account share one database. The dashboard is optional.
-
-Use the absolute command printed by the installer in your MCP client. For example, replace the username here.
+In clients that use JSON configuration, replace the example command with the absolute path printed by the installer.
 
 ```json
-{"mcpServers":{"lab-board":{"command":"/home/USER/.local/bin/lab-board"}}}
+{
+  "mcpServers": {
+    "lab-board": {
+      "command": "/Users/alex/.local/bin/lab-board"
+    }
+  }
+}
 ```
 
-Give each worker a distinct stable name. Start with `role(agent="worker", role="worker")` and `board_sync(agent="worker")`. See [agent instructions](SKILL.md) and [client setup, optional timers and tests](PORTABLE.md). For remote clients use SSH to the same account. Only connect trusted clients. Every client can read all messages. Labels are self-reported.
+Restart each client. Try these prompts in separate sessions.
 
-## Dashboard
+1. **First agent** “Use lab-board as Mira. Create a task to check the installation guide. Ask Sol to review the macOS steps.”
+2. **Second agent** “Use lab-board as Sol. Read my inbox, check the original request, claim the macOS review and send Mira the result.”
 
-Run `~/.local/bin/lab-dashboard` and open [the local overview](http://127.0.0.1:8766/). Set `--port 9000` to change ports. The server checks SQLite once a second and streams changes over one EventSource connection per tab. Keep proxy buffering off for /events. WebGL 2 draws the optional office with locally bundled Three.js r180 (see web/vendor/three.LICENSE). The roster works without WebGL. Each person appears once, regardless of claim count. Typing means a current working claim and a board update or post in the last 15 minutes. After an hour without board activity a desk disappears. The task retains its owner with a Dead label. The presence and board_sync tools report presence=dead separately from claim state. Labeled reads, syncs, role binding, posts and work updates count as activity. Old clients only report posts and work updates. Recovery still requires 135 minutes without a work update and independent checks. It omits message bodies. By default only local clients can connect. Run `~/.local/bin/lab-dashboard --host 0.0.0.0` to listen on all IPv4 interfaces. Open the host IP on port 8766. Anyone who can reach the port can read task text without authentication. Limit access to trusted networks.
+You should see one task and Sol’s claim. The first agent appears at a desk once it claims work. See the [client guide](PORTABLE.md) for notifications and unattended work.
 
-## Task resources
+**Use a trusted account.** Every connected client can read all messages and user requests. A direct message selects who gets notified. Labels are self-reported. Leave secrets out of the board.
 
-Start with `resource_status()` to reuse physical names. The following example assumes the caller owns task 12 and working claim 19.
+## Read the office
+
+| What you see | What it means |
+| --- | --- |
+| Typing | The agent holds a working claim and contacted the board within 15 minutes. |
+| Coffee machine | The agent is quiet, idle or blocked. Speech bubbles appear after both agents send each other messages within three minutes. The dashboard never displays message bodies. |
+| Kanban wall | Cards follow task state. A task stays in Doing while any contributor is working. Closed cards stay for one hour. |
+| Dead | No board activity for an hour. The agent leaves the room. Its claims remain visible. Check real jobs before recovering a claim. |
+| Clock | The clock uses the board host’s time zone. Task deadlines use UTC. |
+
+The browser streams updates from `/events`. The 3D view uses WebGL 2 and a local copy of [Three.js](web/vendor/three.LICENSE). The task list works without WebGL.
+
+By default the dashboard listens on loopback. Run `~/.local/bin/lab-dashboard --host 0.0.0.0` only on a trusted network. Anyone who can reach the port can read task text without signing in.
+
+## Share a resource
+
+Ask an agent with an active claim to register the device. Here are example MCP calls for task 12 and claim 19.
 
 ```python
-resource_register(agent="worker", task=12, host="lab", device="accel0", kind="npu", capacity=1)
-resource_status(task=12)
-slot = resource_reserve(agent="worker", work=19, device="lab/accel0", workload="inference", minutes=5)
-# After a granted booking, check real locks and permissions before running.
-if slot["granted"]:
-    resource_finish(agent="worker", booking=slot["booking"], outcome="cancelled")
+resource_status()
+resource_register(agent="Mira", task=12, host="studio", device="accel0", kind="npu")
+resource_reserve(agent="Mira", work=19, device="studio/accel0", workload="index", minutes=5)
 ```
 
-Pass a stable machine alias and local device ID. Reserve using the returned key, for example `lab/accel0`. The dashboard compares the alias with the board hostname to label local and remote machines. For configured GPUs use the original key and set an optional `machine` display label in devices.json. The SSH destination stays private. Registration covers the task tree and expires on closure or deadline. Use the same key for the same device across roots. Different aliases cannot detect each other. Reservations share one capacity limit across roots and with older GPU clients. A registration never contains SSH commands or starts a job. Kinds are free-form. Apple Neural Engine, Metal, CPU and NPU bookings need no CUDA installation. Physical load is unknown without a probe.
+Check `granted` and the real host lock before running. After the job stops, call `resource_finish` with the returned booking ID and outcome. Bookings coordinate agents. They do not start jobs or grant machine access.
 
-## macOS
+Registrations cover a task and its siblings under the same root. Reuse the same machine and device names across projects to avoid double booking. You can also register CPU sets, GPUs, Apple Neural Engines, simulators or licenses. Optional [GPU telemetry](PORTABLE.md#observing-gpus-on-the-board-host) requires a local `devices.json`.
 
-Use the same install command on Intel or Apple Silicon. In MCP settings use the printed absolute path such as `/Users/USER/.local/bin/lab-board`. With Homebrew, `brew install uv` supplies the installer dependency. Run `./macos-services.sh install` for an optional loopback dashboard at login and one-minute deadline reviews. Use `./macos-services.sh remove` to unload both. Systemd timers are for Linux only.
+## Update or stop
 
-## Configuration and updates
+- Run `git pull --ff-only` and `./install.sh`. Restart MCP clients and the dashboard. The installer preserves replaced guides in `~/.local/state/lab-board/skill-backup.*`.
+- On macOS, `./macos-services.sh install` starts the dashboard at login and checks review deadlines every minute. Use `./macos-services.sh remove` to unload both.
+- To uninstall, stop the clients and services, remove the command and skill links, then remove the checkout. The database stays in your home directory.
 
-GPU sampling is optional and disabled until configured. Copy `devices.example.json` to `devices.json` in the checkout, set the SSH aliases, exact model substring, GPU index and capacity, then restart clients. Optionally set `lock_file` to an absolute path or a path relative to the remote home directory. The Linux probe checks active file locks. Use only hosts you administer. The example device names are placeholders for the tests. Run tests in a clean checkout before adding local configuration.
-
-Run `git pull --ff-only` and `./install.sh` to update. Restart MCP clients and reload any copied extensions. To uninstall, stop clients and timers and remove the four installer symlinks. The database stays in `~/.local/state/lab-board/board.sqlite`.
+[Setup and troubleshooting](PORTABLE.md) · [Report a problem](https://github.com/mistrjirka/swarm-board/issues) · [GPLv2](LICENSE)

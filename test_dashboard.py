@@ -33,16 +33,62 @@ class DashboardTest(unittest.TestCase):
             self.assertFalse(swarm.presence()[0]["stale"])
             sync = coordination.board_sync("B")
             self.assertEqual(sync["changed"][0]["work"][0]["presence"], "dead")
-            self.assertEqual(swarm.presence()[0]["last_seen"],100000)
+            self.assertEqual(swarm.presence()[0]["last_seen"], 100000)
             coordination.board_sync("A")
-            delta = coordination.board_sync("B",since=sync["revision"])
+            delta = coordination.board_sync("B", since=sync["revision"])
             self.assertEqual(delta["changed"][0]["work"][0]["presence"], "recent")
-            self.assertEqual(swarm.presence()[0]["updated"],100000)
+            self.assertEqual(swarm.presence()[0]["updated"], 100000)
         with patch("time.time", return_value=107200):
             self.assertEqual(swarm.presence()[0]["presence"], "dead")
             with swarm.transaction() as c:
-                c.execute("INSERT INTO events(ts,kind,agent,target,body) VALUES(datetime(107200,'unixepoch'),'message','A','','back')")
+                c.execute(
+                    "INSERT INTO events(ts,kind,agent,target,body) VALUES(datetime(107200,'unixepoch'),'message','A','','back')"
+                )
             self.assertIn("Working", dashboard.snapshot(swarm.DB)["people"])
+
+    def test_conversation_window(self):
+        with closing(sqlite3.connect(":memory:")) as c:
+            c.execute("CREATE TABLE events(ts,kind,agent,target)")
+
+            def send(t, a, b):
+                c.execute(
+                    "INSERT INTO events VALUES(datetime(?, 'unixepoch'),'message',?,?)",
+                    (t, a, b),
+                )
+
+            send(990, "A", "B")
+            send(991, "A", "B")
+            send(992, "B", "")
+            send(993, "A", "A")
+            send(994, "lab-board-clock", "A")
+            send(995, "A", "lab-board-clock")
+            self.assertEqual(dashboard.conversations(c, 1000), set())
+            send(1000, "b", "a")
+            self.assertEqual(dashboard.conversations(c, 1000), {"A", "b"})
+            self.assertEqual(
+                dashboard.conversations(c, 991 + dashboard.CHAT_WINDOW), set()
+            )
+
+    def test_kanban(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(chat, "state", Path(tmp)))
+        self.enterContext(patch.object(swarm, "DB", Path(tmp) / "board.sqlite"))
+        chat.setup()
+
+        def card():
+            return dashboard.snapshot(swarm.DB)["scene"]["cards"][0]
+
+        task = swarm.task_create("A", "Test", "check")["task"]
+        self.assertEqual(card()["lane"], "Ready")
+        w = swarm.task_claim("B", task, "check")["work"]
+        self.assertEqual(card(), dict(id=task, agent="B", lane="Doing"))
+        swarm.task_update("B", w, "blocked", "wait")
+        self.assertEqual(card()["lane"], "Blocked")
+        swarm.task_update("B", w, "done", "verified")
+        self.assertEqual(card()["lane"], "Closed")
+        with swarm.transaction() as c:
+            c.execute("UPDATE tasks SET closed=unixepoch()-3601")
+        self.assertFalse(dashboard.snapshot(swarm.DB)["scene"]["cards"])
 
     def test_escape_and_preserve_inbox(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -52,11 +98,16 @@ class DashboardTest(unittest.TestCase):
                 chat.setup()
                 swarm.task_create("A", "<unsafe>", "check")
                 with closing(sqlite3.connect(swarm.DB)) as c:
-                    c.execute("INSERT INTO events(kind,agent,target,body) VALUES('message','A','B','hidden body')")
+                    c.execute(
+                        "INSERT INTO events(kind,agent,target,body) VALUES('message','A','B','hidden body')"
+                    )
                     c.commit()
                     html = dashboard.render(swarm.DB)
                     self.assertIn("&lt;unsafe&gt;", html)
                     self.assertNotIn("hidden body", html)
-                    self.assertEqual(c.execute("SELECT count(*) FROM pending_direct").fetchone()[0], 1)
+                    self.assertEqual(
+                        c.execute("SELECT count(*) FROM pending_direct").fetchone()[0],
+                        1,
+                    )
             finally:
                 chat.state, swarm.DB = old

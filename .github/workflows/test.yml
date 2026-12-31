@@ -19,3 +19,6 @@ jobs:
       - run: .venv/bin/python -m unittest test_swarm test_coordination test_dashboard test_resources
       - run: .venv/bin/python test_chat.py
       - run: node test_watch.mjs
+      - run: uv pip install --python .venv/bin/python playwright==1.56.0
+      - run: .venv/bin/python -m playwright install chromium --only-shell
+      - run: .venv/bin/python test_office.py

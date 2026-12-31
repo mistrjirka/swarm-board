@@ -7,6 +7,13 @@ function state(ok) {
   get('live').classList.toggle('ok',ok);
   studio?.connected(ok);
 }
+function clock(){
+  if(!current)return;
+  const time=new Date(Date.now()+current.offset*1000);
+  get('clock').textContent=time.toISOString().slice(11,19)+' '+current.zone;
+  studio?.setTime(time);
+}
+setInterval(clock,1000);
 function tick(){
   for (const el of document.querySelectorAll('time[data-since]')) {
     const mins = Math.max(0,Math.floor((Date.now()/1000-Number(el.dataset.since))/60));
@@ -32,6 +39,7 @@ feed.onmessage = event => {
     current=scene;
     sceneKey=key;
     studio?.update(scene);
+    clock();
   }
 };
 import('./office.js').then(({office})=>{
@@ -39,6 +47,7 @@ import('./office.js').then(({office})=>{
   get('hint').remove();
   studio.connected(get('live').classList.contains('ok'));
   if(current) studio.update(current);
+  clock();
 }).catch(()=>{
   get('hint').textContent='3D requires WebGL 2. Live activity is shown in Team.';
   document.querySelector('.controls').hidden=true;

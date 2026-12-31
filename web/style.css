@@ -28,3 +28,7 @@ em{background:#fce8d7;padding:5px;border-radius:5px;max-width:24%}.tasks article
 .roster h2{margin-bottom:6px}
 .roster p{margin:0}
 @media(min-width:941px){.view{min-height:clamp(480px,42vw,675px)}}
+
+#clock{position:absolute;top:12px;right:14px;background:#fff9edeb;color:#59392a;font:600 14px/1.5 ui-monospace,monospace;font-variant-numeric:tabular-nums;padding:4px 11px;border-radius:20px;pointer-events:none}
+#clock:empty{display:none}
+@media(max-width:620px){#clock{font-size:11px;top:6px;right:7px}}

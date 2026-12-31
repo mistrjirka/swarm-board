@@ -34,6 +34,51 @@ def stamp(ts):
     )
 
 
+CHAT_WINDOW = 180
+
+
+def conversations(c, now):
+    """Recent reciprocal directs only. A single unanswered post is not a conversation."""
+    pairs = set()
+    names = {}
+    talking = set()
+    for sender, recipient in c.execute(
+        """SELECT agent,target FROM events
+           WHERE ts>datetime(?, 'unixepoch') AND ts<=datetime(?, 'unixepoch')
+           AND kind='message' AND target IS NOT NULL AND target<>''""",
+        (now - CHAT_WINDOW, now),
+    ):
+        a, b = sender.lower(), recipient.lower()
+        if a == b or "lab-board-clock" in (a, b):
+            continue
+        names[a] = sender
+        if (b, a) in pairs:
+            talking.update((a, b))
+        pairs.add((a, b))
+    return {names[key] for key in talking}
+
+
+def kanban(c, now):
+    # A task stays in progress while any contributor is working on it.
+    return [
+        dict(row)
+        for row in c.execute(
+            """
+        SELECT t.id, a.agent,
+        CASE WHEN t.closed IS NOT NULL THEN 'Closed'
+             WHEN max(w.state='working') THEN 'Doing'
+             WHEN max(w.state='blocked') THEN 'Blocked'
+             ELSE 'Ready' END AS lane
+        FROM tasks t LEFT JOIN task_actor a ON t.id=a.task
+        LEFT JOIN work w ON t.id=w.task AND w.state IN ('working','blocked')
+        WHERE t.closed IS NULL OR t.closed>?
+        GROUP BY t.id ORDER BY t.closed DESC,t.priority DESC,t.id DESC
+    """,
+            (now - 3600,),
+        )
+    ]
+
+
 def snapshot(db=DB):
     now = int(time.time())
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2)) as c:
@@ -61,6 +106,13 @@ def snapshot(db=DB):
             if w["state"] in ("working", "blocked"):
                 a["work" if w["state"] == "working" else "blocked"].append(w["task"])
         seen = swarm.last_seen(c, now)
+        speakers = conversations(c, now)
+        talking = {name.lower() for name in speakers}
+        for name in speakers:
+            agents.setdefault(
+                name.lower(),
+                dict(name=name, last=seen.get(name.lower(), now), work=[], blocked=[]),
+            )
         for a in agents.values():
             a["last"] = seen.get(a["name"].lower(), a["last"])
             if swarm.presence_state(a["last"], now) == "dead":
@@ -73,6 +125,7 @@ def snapshot(db=DB):
             )
         contributors = sorted(agents.values(), key=lambda a: a["name"].lower())
         roster = [a for a in contributors if a["status"] != "Dead"]
+        cards = kanban(c, now)
         inbox = c.execute("""SELECT p.target,count(*),min(e.ts),max(e.ts)
             FROM pending_direct p JOIN events e ON p.id=e.id GROUP BY p.target ORDER BY 2 DESC""").fetchall()
         catalog = resources.catalog(c, now)
@@ -132,7 +185,8 @@ def snapshot(db=DB):
     queue = ""
     for t in tasks:
         names = [
-            escape(a["name"]) + (" (blocked)" if t["id"] in a["blocked"] else "")
+            escape(a["name"])
+            + (" (blocked)" if t["id"] in a["blocked"] else "")
             + (" (Dead)" if a["status"] == "Dead" else "")
             for a in contributors
             if t["id"] in a["work"] + a["blocked"]
@@ -171,7 +225,19 @@ def snapshot(db=DB):
         tasks=f"Open tasks · {len(tasks)}",
         pending=f"Pending receipts · {sum(r[1] for r in inbox)}",
         scene=dict(
-            agents=[dict(name=a["name"], status=a["status"]) for a in roster],
+            cards=cards,
+            offset=int(
+                datetime.fromtimestamp(now).astimezone().utcoffset().total_seconds()
+            ),
+            zone=time.strftime("%Z", time.localtime(now)),
+            agents=[
+                dict(
+                    name=a["name"],
+                    status=a["status"],
+                    chatting=a["name"].lower() in talking,
+                )
+                for a in roster
+            ],
             devices=[
                 dict(
                     name=d["name"],

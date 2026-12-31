@@ -1,5 +1,9 @@
 import * as T from './vendor/three.module.min.js';
 
+export function stroke(phase,side){
+  return -.139+.08*Math.sin(phase*1.8+side*Math.PI);
+}
+
 export function office(stage) {
   const renderer = new T.WebGLRenderer({antialias:true,alpha:true});
   renderer.setPixelRatio(Math.min(2,window.devicePixelRatio));
@@ -14,6 +18,7 @@ export function office(stage) {
   Object.assign(light.shadow.camera,{left:-10,right:10,bottom:-10,top:10});
   light.shadow.normalBias=.018;
   scene.add(light,new T.HemisphereLight(0xfff4e3,0xffd0b1,1.95));
+  let motionTime=0;
   let room,people=[],yaw=.22,angle=.22,active=false,dirty=true,last=0;
   let paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
   const pause=document.querySelector('#pause');
@@ -76,7 +81,173 @@ export function office(stage) {
       sphere(branch,[0x427757,0x739650,0x326c54][i%3],.19,.46+i*.035,0,.32,1+i*.054,.18).rotation.z=-.42+i*.028;
     }
   }
-  function desk(x,z,a,i){
+  let clockHands=[],lastTime,clockDirty=false;
+  function wallClock(x,z){
+    for(const [color,r,d] of [[ink,1.22,.16],[cream,1.11,.22]])cyl(room,color,x,2.77,z+d,r,.09,r).rotation.x=Math.PI/2;
+    for(let i=0;i<12;i++){
+      const mark=group(room,x,2.77,z+.28);
+      mark.rotation.z=i*Math.PI/6;
+      box(mark,ink,0,.465,0,.028,i%3?.06:.11,.015);
+    }
+    clockHands=[.265,.405,.435].map((len,i)=>{
+      const hand=group(room,x,2.77,z+.3+.025*i);
+      box(hand,i===2?0xc84020:ink,0,len/2,0,[.057,.04,.019][i],len,.014);
+      return hand;
+    });
+    sphere(room,ink,x,2.77,z+.38,.08,.08,.04);
+    setTime(lastTime||new Date());
+  }
+  function setTime(date){
+    lastTime=date;
+    const sec=date.getUTCSeconds(), min=date.getUTCMinutes()+sec/60;
+    const turns=[(date.getUTCHours()+min/60)/12,min/60,sec/60];
+    clockHands.forEach((h,i)=>h.rotation.z=-turns[i]*Math.PI*2);
+    clockDirty=true;
+  }
+  function mug(parent,x,y,z){
+    cyl(parent,cream,x,y,z,.2,.22,.2);
+    cyl(parent,0x603824,x,y+.112,z,.16,.01,.16);
+    box(parent,cream,x+.118,y,z,.07,.095,.044);
+  }
+  function espresso(x,z){
+    const c=group(room,x,0,z);
+    box(c,oak,0,.5,0,2.35,.96,.83);
+    for(const side of [-1,1]){
+      box(c,0x865437,side*.56,.49,.43,1.05,.82,.05);
+      box(c,cream,side*.19,.68,.48,.06,.17,.04);
+    }
+    box(c,cream,0,1.02,0,2.48,.105,.95);
+    box(c,0x9f4330,0,1.51,-.14,1.05,.91,.52);
+    box(c,ink,0,1.43,.14,.86,.54,.11);
+    box(c,0xc85634,0,1.88,.16,1.08,.32,.49);
+    box(c,ink,0,1.13,.19,1.04,.08,.56);
+    for(const s of [-1,1]){
+      cyl(c,0xb7b9aa,.24*s,1.687,.27,.15,.135,.15);
+      sphere(c,cream,.32*s,1.89,.412,.11,.11,.04);
+      mug(c,.24*s,1.28,.27);
+    }
+    box(c,0x8ac9a5,0,1.89,.412,.33,.13,.025);
+    cyl(c,0x56372c,0,2.165,-.035,.52,.28,.52);
+    cyl(c,ink,0,2.31,-.035,.56,.05,.56);
+    mug(c,.87,1.19,.08);mug(c,-.87,1.19,.08);
+  }
+  function board(data,back){
+    const base=group(room,0,1.99,back+.12);
+    box(base,0x835437,0,0,0,5.15,2.84,.12);
+    const canvas=document.createElement('canvas');
+    canvas.width=1024;canvas.height=544;
+    const ctx=canvas.getContext('2d'),texture=new T.CanvasTexture(canvas);
+    texture.colorSpace=T.SRGBColorSpace;
+    const face=new T.Mesh(new T.PlaneGeometry(5,2.68),new T.MeshBasicMaterial({map:texture}));
+    face.position.z=.075;base.add(face);
+    const lanes=['Ready','Doing','Blocked','Closed'],colors=['#f5cb6b','#8bc1b4','#f39c79','#add485'];
+    const slots=new Map();
+    function draw(exclude){
+      ctx.fillStyle='#fffae9';ctx.fillRect(0,0,1024,544);
+      ctx.textAlign='center';
+      lanes.forEach((lane,i)=>{
+        const x=i*256;
+        const cards=data.cards.filter(c=>c.lane===lane);
+        ctx.fillStyle='#44362a';ctx.font='bold 43px system-ui';ctx.fillText(lane,x+128,61);
+        ctx.fillStyle='#dccbb2';ctx.fillRect(x,0,4,544);
+        cards.slice(0,5).forEach((card,j)=>{
+          const y=86+j*90;
+          slots.set(card.id,{x:(i-1.5)*1.25,y:1.99+1.34-(y+36)*2.68/544});
+          if(card.id===exclude)return;
+          ctx.fillStyle=colors[i];ctx.fillRect(x+23,y,210,73);
+          ctx.fillStyle='#362f27';ctx.font='bold 44px system-ui';
+          ctx.fillText(j===4&&cards.length>5?'+'+(cards.length-4):'T'+card.id,x+128,y+53);
+        });
+      });
+      texture.needsUpdate=true;
+    }
+    draw();
+    return {draw,slots,dispose(){texture.dispose();face.geometry.dispose();face.material.dispose()}};
+  }
+  function coffee(person,x,z,side,index){
+    const g=group(room,x,0,z);
+    g.rotation.y=side*1.14;
+    g.add(person.body);
+    person.body.position.set(0,.84,0);
+    for(const leg of person.seated)leg.visible=false;
+    person.legs=[-1,1].map(s=>{
+      const leg=group(g,s*.17,.89,0);
+      box(leg,ink,0,-.38,0,.235,.77,.26);
+      box(leg,0x493326,0,-.78,.06,.25,.14,.38);
+      return leg;
+    });
+    const cup=group(person.hands[0],0,.095,.53);
+    mug(cup,0,0,0);
+    const bubble=group(g,0,2.42,.26);
+    sphere(bubble,cream,0,0,0,.71,.34,.28);
+    for(let j=-1;j<2;j++)sphere(bubble,ink,j*.14,0,.132,.066,.066,.066);
+    bubble.visible=false;
+    Object.assign(person,{standing:g,cup,bubble,side,index});
+  }
+
+  let panel,trip;
+  function startTrip(person,from,to,id,back){
+    const body=person.body, parent=body.parent;
+    stage.dataset.moving=String(id);
+    const origin=body.getWorldPosition(new T.Vector3());
+    const walker=group(room,origin.x,0,origin.z);
+    const original=body.position.clone();
+    const label=person.label;
+    const labelStart=label.anchor.position.clone();
+    walker.add(body);body.position.set(0,.84,0);
+    person.seated.forEach(o=>o.visible=false);
+    if(person.standing)person.standing.visible=false;
+    const legs=[-1,1].map(side=>{
+      const leg=group(walker,side*.17,.89,0);
+      box(leg,ink,0,-.38,0,.235,.77,.26);
+      box(leg,0x493326,0,-.78,.06,.25,.14,.38);
+      return leg;
+    });
+    const card=box(room,0xf7c253,0,0,0,.82,.345,.033);
+    card.visible=false;
+    const targetZ=back+.97;
+    if(person.cup)person.cup.visible=false;
+    let picked=false,placed=false;
+    function finish(){
+      parent.add(body);body.position.copy(original);
+      if(person.standing){person.standing.visible=true;person.cup.visible=true;}
+      else person.seated.forEach(o=>o.visible=true);
+      room.remove(walker,card,trip.note);label.anchor.position.copy(labelStart);
+      delete stage.dataset.moving;
+      panel.draw();trip=null;dirty=true;
+    }
+    const start=performance.now();
+    trip={person,finish,step(t){
+      const seconds=(t-start)/1000;
+      if(seconds>=5.2||paused||!active){finish();return}
+      const u=Math.min(1,seconds/1.65),v=Math.min(1,Math.max(0,(seconds-1.85)/1.4));
+      const w=Math.min(1,Math.max(0,(seconds-3.55)/1.65));
+      const smooth=n=>n*n*(3-2*n);
+      const mix=(a,b,f)=>a+(b-a)*smooth(f);
+      const destX=mix(from.x,to.x,v);
+      const going=seconds<1.65,returning=seconds>3.55;
+      const x=mix(mix(origin.x,destX,u),origin.x,w);
+      const z=mix(mix(origin.z,targetZ,u),origin.z,w);
+      const stride=Math.sin(seconds*13);
+      walker.position.set(x,.04*Math.abs(stride),z);
+      walker.rotation.y=going?Math.atan2(from.x-origin.x,targetZ-origin.z):
+        returning?Math.atan2(origin.x-to.x,origin.z-targetZ):Math.PI;
+      legs.forEach((leg,j)=>leg.rotation.x=(j?1:-1)*stride*(going||returning?.46:.12));
+      body.rotation.x=.025;
+      person.head.rotation.set(-.12,0,0);
+      const reach=Math.min(1,Math.max(0,(seconds-1.25)*2.5),Math.max(0,(3.9-seconds)*2.5));
+      person.hands.forEach((arm,j)=>arm.rotation.x=1.18-reach*(j?1.6:.56));
+      if(seconds>=1.8&&!picked){trip.note.visible=false;picked=true}
+      if(seconds>=3.33&&!placed){panel.draw();placed=true}
+      card.visible=picked&&!placed;
+      card.position.set(destX,mix(from.y,to.y,v),back+.34+.16*Math.sin(v*Math.PI));
+      label.anchor.position.set(x,2.77,z);
+      dirty=true;
+    }};
+  }
+
+
+  function desk(x,z,a,i,spot){
     const d=group(room,x,0,z);d.rotation.y=-.83;
     box(d,oak,0,.81,.19,1.95,.11,.93);
     for(const side of [-1,1]){
@@ -106,21 +277,32 @@ export function office(stage) {
     sphere(head,hair,0,.17,-.045,.76,.52,.74);
     sphere(head,hair,0,.03,-.17,.735,.64,.48);
     if(i%2)sphere(head,hair,0,.39,-.21,.36,.34,.38);
-    const hands=[];
+    const hands=[], seated=[];
     for(const side of [-1,1]){
       sphere(head,ink,.137*side,.0,.313,.051,.072,.044);
       sphere(head,skin,.323*side,-.04,0,.12,.17,.12);
-      box(body,ink,.187*side,.02,.28,.26,.24,.63);
-      box(body,ink,.187*side,-.2,.51,.21,.6,.22);
+      seated.push(box(body,ink,.187*side,.02,.28,.26,.24,.63));
+      seated.push(box(body,ink,.187*side,-.2,.51,.21,.6,.22));
       sphere(body,shirt,side*.327,.446,.09,.275,.48,.29).rotation.x=-.44;
-      const arm=group(body,side*.336,.285,.158);
+      const arm=group(body,side*.336,.32,.158);
       sphere(arm,shirt,0,.02,.18,.218,.204,.5);
       sphere(arm,skin,0,.021,.449,.186,.16,.206);
       arm.rotation.y=-side*.32;
       hands.push(arm);
     }
-    people.push({body,head,hands,typing,phase:2.1*i});
+    const person={body,head,hands,seated,typing,phase:2.1*i,name:a.name,chatting:a.chatting};
+    people.push(person);
+    if(spot){
+      room.remove(d);
+      coffee(person,...spot);
+      tag(room,a.name,spot[0],2.96,spot[1],a.chatting?'#305966':'#78513c');
+      person.label=tags.at(-1);
+      person.label.el.dataset.activity=a.chatting?'talking':'coffee';
+      return;
+    }
     tag(room,a.name,x+.44,2.56,z-.4,typing?'#2f6955':a.status==='Blocked'?'#9c4834':'#705b49');
+    person.label=tags.at(-1);
+    person.label.el.dataset.activity=typing?"typing":"seated";
   }
   function rack(x,z,d){
     const m=group(room,x,0,z);
@@ -135,6 +317,10 @@ export function office(stage) {
   let width=10,depth=7,latest,wide;
   const landscape=()=>stage.clientWidth/stage.clientHeight>1.8;
   function update(data){
+    const previous=latest;
+    const before=panel?.slots;
+    if(trip)trip.finish();
+    panel?.dispose();
     latest=data;
     wide=landscape();
     if(room){
@@ -142,10 +328,12 @@ export function office(stage) {
       scene.remove(room);
     }
     room=group(scene,0,0,0);people=[];
-    const cols=Math.max(2,Math.ceil(Math.sqrt(data.agents.length*(wide?2.45:1))));
-    const rows=Math.max(1,Math.ceil(data.agents.length/cols));
-    width=Math.max(wide?14:9,cols*3.3+1.9,data.devices.length*2.35+3.3);
-    depth=rows*2.85+2.35;
+    const guests=data.agents.filter(a=>a.chatting||a.status==='Idle'||a.status==='Quiet'||a.status==='Blocked');
+    const workers=data.agents.filter(a=>!guests.includes(a));
+    const cols=Math.max(2,Math.ceil(Math.sqrt(workers.length*(wide?2.45:1))));
+    const rows=Math.max(1,Math.ceil(workers.length/cols),Math.ceil(guests.length/2));
+    width=Math.max(wide?15.6:11,cols*3.3+4.3);
+    depth=Math.max(rows*2.85+3.6,Math.ceil(data.devices.length/2)*1.45+2.35);
     const back=-depth/2,left=-width/2;
     box(room,0xa7724b,0,-.18,0,width+.14,.3,depth+.14);
     for(let j=0;j<Math.ceil(depth/.48);j++){
@@ -155,23 +343,20 @@ export function office(stage) {
     box(room,0xf2d6ad,0,1.82,back,width,.16+3.5,.14);
     box(room,0xba7954,0,3.69,back,width+.14,.12,.21);
     box(room,0xbb7950,0,.13,back+.08,width,.26,.08);
-    const win=left+2.85;
-    box(room,0x915431,win,2.18,back+.09,3.75,2.21,.1);
-    box(room,0xabdbdc,win,2.18,back+.15,3.55,2,.07);
-    sphere(room,0xffdb82,win+.76,2.64,back+.2,.61,.61,.02);
-    for(let j=0;j<7;j++)box(room,j%2?0x709796:0x91b3ad,win-1.48+j*.49,1.43,back+.21,.47,.51+(.23*j)% .56,.06);
-    for(let j=-1;j<2;j++)box(room,cream,win+j*.89,2.18,back+.26,.068,2.04,.1);
-    box(room,cream,win,2.18,back+.26,3.62,.07,.1);
-    box(room,oak,win,1.08,back+.23,3.95,.13,.42);
+    const windowFrame=group(room,left+(wide?2.48:1.55),0,back);
+    windowFrame.scale.set(wide?1:.66,1,1);
+    const win=0;
+    box(windowFrame,0x915431,win,2.18,.09,3.75,2.21,.1);
+    box(windowFrame,0xabdbdc,win,2.18,.15,3.55,2,.07);
+    sphere(windowFrame,0xffdb82,win+.76,2.64,.2,.61,.61,.02);
+    for(let j=0;j<7;j++)box(windowFrame,j%2?0x709796:0x91b3ad,win-1.48+j*.49,1.43,.21,.47,.51+(.23*j)% .56,.06);
+    for(let j=-1;j<2;j++)box(windowFrame,cream,win+j*.89,2.18,.26,.068,2.04,.1);
+    box(windowFrame,cream,win,2.18,.26,3.62,.07,.1);
+    box(windowFrame,oak,win,1.08,.23,3.95,.13,.42);
+    espresso(left+2.02,back+.98);
+    panel=board(data,back);
+    const book=width/2-(wide?1.28:.96);
     if(wide){
-      const offset=left+5.9;
-      box(room,oak,offset,2.37,back+.12,1.63,1.91,.1);
-      box(room,cream,offset,2.37,back+.19,1.49,1.76,.08);
-      sphere(room,0xcb693d,offset,2.58,back+.25,1.01,1.01,.04);
-      box(room,sage,offset,2.03,back+.28,1.28,.39,.04);
-      plant(left+1.47,back+.85,.66);
-    }
-    const book=width/2-1.28;
     box(room,0x8b532e,book,1.39,back+.29,1.96,2.78,.53);
     for(let k=0;k<4;k++){
       box(room,0x64402c,book,.39+k*.66,back+.56,1.76,.55,.09);
@@ -181,20 +366,41 @@ export function office(stage) {
       }
     }
     plant(book,back+.34,.5,2.78);
+    }
     plant(left+.58,back+.68,1.14);
     plant(width/2-.55,depth/2-.7,.89);
-    const clock=book-1.95;
-    for(const [color,r,z] of [[ink,.91,.16],[cream,.8,.23]])cyl(room,color,clock,2.67,back+z,r,.09,r).rotation.x=Math.PI/2;
-    box(room,ink,clock,2.8,back+.29,.04,.27,.03);
-    box(room,ink,clock+.1,2.67,back+.29,.24,.036,.03);
+    wallClock(wide?book-1.92:3.84,back);
     box(room,0xab6042,0,.012,.78,width-1.65,.018,depth-2.36);
     box(room,0xe6bc86,0,.024,.78,width-1.88,.013,depth-2.59);
     box(room,0xc6734d,0,.034,.78,width-2.04,.01,depth-2.75);
-    data.devices.forEach((v,i)=>rack((i-(data.devices.length-1)/2)*2.34+(wide&&data.devices.length===1?2:0),back+.86,v));
+    data.devices.forEach((v,i)=>rack(width/2-1.1-(i%2)*1.78,back+1.78+Math.floor(i/2)*1.45,v));
     data.agents.forEach((a,i)=>{
-      const row=Math.floor(i/cols),count=Math.min(cols,data.agents.length-row*cols);
-      desk((i%cols-(count-1)/2)*(wide&&count<=3?4.04:3.24),back+3.18+row*2.85,a,i);
+      const n=guests.indexOf(a);
+      if(n>=0){
+        const side=n%2?-1:1;
+        const x=left+2.13+(guests.length===1?0:-side*.98);
+        desk(0,0,a,i,[x,back+2.93+Math.floor(n/2)*2.12,side,n]);
+      }else{
+        const j=workers.indexOf(a);
+        const row=Math.floor(j/cols),count=Math.min(cols,workers.length-row*cols);
+        const x=1.22+(j%cols-(count-1)/2)*Math.min(3.63,(width-4.1)/count);
+        desk(x,back+4.28+row*2.85,a,i);
+      }
     });
+    if(previous && previous!==data && active && !paused){
+      for(const card of data.cards){
+        const old=previous.cards.find(c=>c.id===card.id);
+        const actor=people.find(p=>p.name.toLowerCase()===card.agent?.toLowerCase());
+        if(old && old.lane!==card.lane && actor && before.has(card.id) && panel.slots.has(card.id)){
+          panel.draw(card.id);
+          const origin=before.get(card.id);
+          const note=box(room,0xf7c253,origin.x,origin.y,back+.24,.82,.345,.033);
+          startTrip(actor,origin,panel.slots.get(card.id),card.id,back);
+          trip.note=note;
+          break;
+        }
+      }
+    }
     dirty=true;
   }
   new ResizeObserver(()=>{
@@ -203,9 +409,11 @@ export function office(stage) {
   }).observe(stage);
   function frame(t){
     requestAnimationFrame(frame);
-    const anim=!paused&&active&&people.some(p=>p.typing);
-    if(document.hidden||(!dirty&&!anim)||t-last<1000/24)return;
-    last=t;
+    const anim=!paused&&active&&people.some(p=>p.typing||p.standing);
+    if(document.hidden||(!dirty&&!anim&&!clockDirty&&!trip)||t-last<1000/24)return;
+    if(!paused&&active)motionTime+=Math.min(100,t-last);
+    last=t;clockDirty=false;
+    trip?.step(t);
     if(dirty){
       angle=paused?yaw:angle+(yaw-angle)*.18;
       dirty=Math.abs(yaw-angle)>.002;
@@ -219,14 +427,30 @@ export function office(stage) {
       positionTags(w,h);
     }
     for(const p of people){
-      const on=p.typing&&active,phase=t*.009+p.phase;
-      p.body.rotation.x=on?.09:-.16;
+      if(p===trip?.person)continue;
+      const phase=motionTime*.009+p.phase;
+      if(p.standing){
+        const talking=active&&p.chatting;
+        const speaking=talking&&(Math.floor(motionTime/1700)+p.index)%2===0;
+        p.bubble.visible=speaking;
+        p.bubble.rotation.y=-p.standing.rotation.y;
+        p.head.rotation.y=.12*Math.sin(phase*.21);
+        p.head.rotation.x=(speaking?.11:.052)*Math.sin(phase*.69);
+        const sip=Math.max(0,Math.sin(phase*.14))**5;
+        p.hands[0].rotation.x=-.24-sip*.95;
+        p.cup.rotation.x=.24+sip*.58;
+        p.hands[1].rotation.x=speaking?.35+.32*Math.sin(phase):1;
+        continue;
+      }
+      const on=p.typing&&active;
+      p.body.rotation.x=on?0:-.16;
       p.head.rotation.y=on?.12*Math.sin(phase*.21):.42;
-      p.head.rotation.x=on?.13+.045*Math.sin(phase):-.08;
-      p.hands.forEach((hand,i)=>hand.rotation.x=on?.1+.13*Math.sin(phase*1.8+i*Math.PI):.75);
+      p.head.rotation.x=on?.18+.045*Math.sin(phase):-.08;
+      // The wrist stays above the key tops even at the bottom of a stroke.
+      p.hands.forEach((hand,i)=>hand.rotation.x=on?stroke(phase,i):.75);
     }
     renderer.render(scene,camera);
   }
   requestAnimationFrame(frame);
-  return {update,connected(value){active=value;dirty=true}};
+  return {update,setTime,connected(value){active=value;dirty=true}};
 }

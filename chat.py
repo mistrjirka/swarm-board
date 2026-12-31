@@ -39,6 +39,7 @@ def setup():
         )
 
         c.execute("CREATE INDEX IF NOT EXISTS event_activity ON events(agent,ts)")
+        c.execute("CREATE INDEX IF NOT EXISTS event_direct_time ON events(ts,agent,target) WHERE kind='message' AND target IS NOT NULL AND target<>''")
         # Also cover already-running clients that still write literal "all".
         # Do not rewrite history or move anyone's read cursor.
         c.execute("""

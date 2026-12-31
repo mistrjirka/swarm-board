@@ -43,6 +43,17 @@ def setup(path):
    id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks(id), agent TEXT NOT NULL,
    approach TEXT NOT NULL, resource TEXT NOT NULL, state TEXT NOT NULL,
    note TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS task_actor(
+    task INTEGER PRIMARY KEY REFERENCES tasks(id), agent TEXT NOT NULL);
+  CREATE TRIGGER IF NOT EXISTS claim_actor AFTER INSERT ON work BEGIN
+    INSERT INTO task_actor VALUES(NEW.task,NEW.agent)
+    ON CONFLICT(task) DO UPDATE SET agent=excluded.agent;
+  END;
+  CREATE TRIGGER IF NOT EXISTS change_actor AFTER UPDATE OF state ON work
+  WHEN OLD.state<>NEW.state BEGIN
+    INSERT INTO task_actor VALUES(NEW.task,NEW.agent)
+    ON CONFLICT(task) DO UPDATE SET agent=excluded.agent;
+  END;
   CREATE UNIQUE INDEX IF NOT EXISTS active_owner ON work(task,agent)
    WHERE state IN ('working','blocked');
   CREATE TABLE IF NOT EXISTS budgets(task INTEGER PRIMARY KEY REFERENCES tasks(id),deadline INTEGER NOT NULL,wrap INTEGER NOT NULL);
@@ -657,6 +668,7 @@ def task_close(
             "UPDATE tasks SET closed=?,conclusion=? WHERE id=?",
             (now, conclusion, task),
         )
+        c.execute("INSERT OR REPLACE INTO task_actor VALUES(?,?)", (task,agent))
         emit(c, agent, f"T{task} closed: {conclusion}")
         result = dict(task=task, closed=True, **info)
         if outcome != "user_stopped":
