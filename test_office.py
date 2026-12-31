@@ -35,6 +35,7 @@ def main():
         pw = stack.enter_context(sync_playwright())
         browser = pw.chromium.launch(
             executable_path=os.getenv("BROWSER_BIN"),
+            channel=os.getenv("BROWSER_CHANNEL"),
             args=["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
         )
         stack.callback(browser.close)

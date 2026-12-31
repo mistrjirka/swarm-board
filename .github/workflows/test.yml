@@ -5,6 +5,7 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -20,5 +21,7 @@ jobs:
       - run: .venv/bin/python test_chat.py
       - run: node test_watch.mjs
       - run: uv pip install --python .venv/bin/python playwright==1.56.0
-      - run: .venv/bin/python -m playwright install chromium --only-shell
-      - run: .venv/bin/python test_office.py
+      - name: Exercise the office in the runner's installed Chrome
+        run: .venv/bin/python test_office.py
+        env:
+          BROWSER_CHANNEL: chrome
