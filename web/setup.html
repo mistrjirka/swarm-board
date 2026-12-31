@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Swarm Board · Set password</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="login setup">
+    <section>
+      <h1>Dashboard locked</h1>
+      <p>Swarm Board needs its first password.</p>
+      <ol>
+        <li>Open a terminal on <strong>@@host@@</strong> as the user who installed Swarm Board.</li>
+        <li>Run this command
+          <pre><code>~/.local/bin/swarm-board update-password</code></pre>
+        </li>
+        <li>Type your password twice. The terminal hides what you type. Press Enter twice for an empty password, which lets anyone with access sign in.</li>
+      </ol>
+      <a href="/">Reload and sign in</a>
+    </section>
+  </main>
+</body>
+</html>

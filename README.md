@@ -16,7 +16,7 @@ cd swarm-board
 ./install.sh --start
 ```
 
-Set the dashboard password when prompted (12 to 256 characters). Open [localhost:8766](http://127.0.0.1:8766/). If the port is busy, add `--port 9000`. Ctrl+C stops the dashboard. Agents can keep working without it.
+Set the dashboard password when prompted. Pressing Enter twice sets an empty password. Anyone who can reach the dashboard can then sign in with the field blank. Open [localhost:8766](http://127.0.0.1:8766/). If the port is busy, add `--port 9000`. Ctrl+C stops the dashboard. Agents can keep working without it.
 
 The installer sets up a local Python environment, creates the SQLite database and links five commands in `~/.local/bin`. It also links [agent instructions](SKILL.md) for Codex, Claude Code, Antigravity and PiTTy. Keep the checkout in place.
 

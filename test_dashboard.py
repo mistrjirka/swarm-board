@@ -137,3 +137,14 @@ class SessionTest(unittest.TestCase):
         token = sessions.login("example-password", "local")
         auth.save("different-password")
         self.assertFalse(sessions.valid(token))
+
+    def test_explicit_blank_is_distinct_from_unconfigured(self):
+        import dashboard_auth as auth
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(auth, "PASSWORD", root / "dashboard.scrypt"))
+        sessions = auth.Sessions()
+        self.assertIsNone(sessions.login("", "local"))
+        for password in ("", "a", "x" * 300):
+            auth.save(password)
+            self.assertTrue(sessions.valid(sessions.login(password, "local")))

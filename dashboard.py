@@ -333,12 +333,11 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host", "").lower() in allowed
 
     def sign_in(self, message="", status=200):
-        locked = not auth.version()
-        if locked:
-            message = "Dashboard locked. Run swarm-board update-password on the host."
-        page = (WEB / "login.html").read_text().replace("@@notice@@", message)
-        self.page(page.replace("@@hidden@@", "hidden" if locked else "").encode(),
-                  "text/html; charset=utf-8", status)
+        if auth.version():
+            page = (WEB / "login.html").read_text().replace("@@notice@@", escape(message))
+        else:
+            page = (WEB / "setup.html").read_text().replace("@@host@@", escape(socket.gethostname()))
+        self.page(page.encode(), "text/html; charset=utf-8", status)
 
     def do_POST(self):
         if not self.valid_host() or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
@@ -352,10 +351,10 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/login":
             try:
                 length = int(self.headers.get("Content-Length", 0))
-                if not 0 < length <= 4096 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                if not 0 < length <= 1048576 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
                     return self.send_error(400)
                 self.connection.settimeout(10)
-                password = parse_qs(self.rfile.read(length).decode(), max_num_fields=1)["password"][0]
+                password = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True, max_num_fields=1)["password"][0]
                 token = sessions.login(password, self.client_address[0])
             except (ValueError, KeyError):
                 return self.send_error(400)

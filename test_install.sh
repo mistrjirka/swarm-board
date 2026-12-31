@@ -41,7 +41,10 @@ for skills in .agents/skills .claude/skills .gemini/config/skills .pi/agent/skil
 done
 grep -qx 'previous local guide' "$HOME"/.local/state/lab-board/skill-backup.*/SKILL.md
 url=$(grep '^http://' "$tmp/start.log")
-curl -fsS "$url" | grep -q 'Dashboard locked'
+curl -fsS "$url" >"$tmp/setup.html"
+grep -q 'Dashboard locked' "$tmp/setup.html"
+grep -Fq '~/.local/bin/swarm-board update-password' "$tmp/setup.html"
+test -x "$HOME/.local/bin/swarm-board"
 "$HOME/.local/bin/lab-board" --init
 "$HOME/.local/bin/lab-gpu" --help >/dev/null
 "$HOME/.local/bin/lab-watch" worker --help >/dev/null

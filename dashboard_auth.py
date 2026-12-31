@@ -21,8 +21,6 @@ def derive(password, salt):
 
 
 def save(password):
-    if not 12 <= len(password) <= 256:
-        raise ValueError("Use 12 to 256 characters.")
     salt = secrets.token_bytes(16)
     PASSWORD.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=PASSWORD.parent, delete=False) as f:
@@ -90,7 +88,7 @@ if __name__ == "__main__":
             sys.exit(0)
         sys.exit("Run this command in an interactive terminal.")
     while True:
-        password = getpass.getpass("New dashboard password (12–256 characters): ")
+        password = getpass.getpass("New dashboard password (Enter for empty): ")
         if password != getpass.getpass("Confirm password: "):
             print("Passwords differ. Try again.")
             continue
