@@ -27,6 +27,57 @@ export function assignSeats(previous, agents){
   return seats;
 }
 
+// Reserve adjacent seats for agents who exchanged direct messages.
+export function pairGuests(guests){
+  const remaining=new Map(guests.map(a=>[a.name.toLowerCase(),a]));
+  const pairs=[];
+  for(const a of guests){
+    const partner=remaining.get(a.quote?.target?.toLowerCase());
+    if(!partner||partner===a||!remaining.has(a.name.toLowerCase()))continue;
+    pairs.push(a,partner);
+    remaining.delete(a.name.toLowerCase());
+    remaining.delete(partner.name.toLowerCase());
+  }
+  return pairs.concat([...remaining.values()]);
+}
+
+export function floorPlan(desks,tables,devices,wide){
+  const cols=wide?Math.min(desks,desks>8?5:4):3;
+  const rows=Math.ceil(desks/cols);
+  const rowPitch=desks>6?3.2:2.7;
+  const tableCols=Math.min(tables,wide?3:2);
+  const tableRows=Math.ceil(tables/tableCols);
+  const rackCols=Math.min(2,devices);
+  const reserved=rackCols*1.65;
+  const width=Math.max(wide?14.4:11.5,cols*3.1+(wide?3.1:2.2),tableCols*5.55+reserved+1);
+  const extraDepth=Math.max((tableRows-1)*3.65,Math.max(0,Math.ceil(devices/2)-1)*1.8);
+  const depth=6.98+rows*rowPitch+extraDepth;
+  const lounge=-depth/2+4.64+rows*rowPitch;
+  const centers=Array.from({length:tables},(_,i)=>{
+    const row=Math.floor(i/tableCols);
+    const count=Math.min(tableCols,tables-row*tableCols);
+    const x=(tables===1&&devices<=1 ? .65 : reserved/2)+(i%tableCols-(count-1)/2)*5.55;
+    return {x,z:lounge+row*3.65};
+  });
+  return {cols,rows,rowPitch,width,depth,centers,lounge};
+}
+
+const perLane=5;
+export function cardPages(cards,page){
+  const columns=['Doing','Blocked','Ready','Closed'].map(lane=>({
+    lane,cards:cards.filter(c=>c.lane===lane)
+  })).filter(c=>c.lane!=='Closed'||c.cards.length);
+  const count=Math.max(1,...columns.map(c=>Math.ceil(c.cards.length/perLane)));
+  const index=Math.max(0,Math.min(count-1,page));
+  for(const column of columns){
+    // Short columns keep their last page visible.
+    const last=Math.max(0,Math.ceil(column.cards.length/perLane)-1);
+    const start=Math.min(index,last)*perLane;
+    column.visible=column.cards.slice(start,start+perLane);
+  }
+  return {columns,count,index};
+}
+
 export function office(stage,choose) {
   const renderer = new T.WebGLRenderer({antialias:true,alpha:true});
   renderer.setPixelRatio(Math.min(2,window.devicePixelRatio));
@@ -70,9 +121,25 @@ export function office(stage,choose) {
   const ink=0x383430,cream=0xffe8bc,sage=0x63734a;
   const palette=[0xc36031,0x788344,0x485a64,0x738540,0xb45634,0xb47c42];
   const skins=skinPicker(()=>{if(latest)update(latest)});
-  let selected;
+  let selected,page=0,speakers=[];
+  const pager=document.querySelector('#pager');
+  function turnPage(step){
+    if(trip)trip.finish();
+    page+=step;
+    panel.draw();
+    dirty=true;
+  }
+  pager.querySelector('.prev').onclick=()=>turnPage(-1);
+  pager.querySelector('.next').onclick=()=>turnPage(1);
   function select(selection){
     const redraw=selected?.type==='task'||selection?.type==='task';
+    if(selection?.type==='task'&&selection!==selected&&panel){
+      const card=latest.cards.find(c=>String(c.id)===selection.id);
+      if(card&&!panel.slots.has(card.id)){
+        const column=latest.cards.filter(c=>c.lane===card.lane);
+        page=Math.floor(column.indexOf(card)/perLane);
+      }
+    }
     selected=selection;
     if(redraw&&panel&&!trip)panel.draw();
     for(const p of people){
@@ -122,10 +189,22 @@ export function office(stage,choose) {
     el.title=text;
     el.style.setProperty('--accent',color);
     stage.append(el);
-    tags.push({el,anchor:group(parent,x,y,z)});
+    tags.push({el,anchor:group(parent,x,y,z),fullText:text});
   }
   function positionTags(w,h){
     const placed=[];
+    const compact=people.length>6||w<620;
+    stage.classList.toggle('compact',compact);
+    for(const p of people){
+      const name=compact?p.name:p.label.fullText;
+      if(p.label.el.textContent!==name)p.label.el.textContent=name;
+    }
+    const bounds=stage.getBoundingClientRect();
+    for(const control of [pager,pause.parentNode,document.querySelector('#clock')]){
+      if(control.hidden)continue;
+      const r=control.getBoundingClientRect();
+      placed.push({left:r.left-bounds.left,right:r.right-bounds.left,top:r.top-bounds.top,bottom:r.bottom-bounds.top});
+    }
     const point=new T.Vector3();
     camera.updateMatrixWorld();
     function reserve(x,y,z,rx,ry){
@@ -139,6 +218,7 @@ export function office(stage,choose) {
       const pos=p.head.getWorldPosition(point);
       reserve(pos.x,pos.y,pos.z,unit*.65,unit*.74);
     }
+    // Give names first choice of space. A crowded speech bubble can be skipped.
     for(const {el,anchor} of tags){
       if(el.hidden)continue;
       anchor.getWorldPosition(point).project(camera);
@@ -147,18 +227,27 @@ export function office(stage,choose) {
       const clampX=x=>Math.round(Math.max(4,Math.min(w-width-4,x-width/2)));
       const clampY=y=>Math.round(Math.max(3,Math.min(h-height-4,y-height/2)));
       let left=clampX(cx),top=clampY(cy),cost=Infinity;
+      function consider(x,y){
+        const distance=Math.abs(x+width/2-cx)+Math.abs(y+height/2-cy)*1.6;
+        if(distance>=cost)return;
+        if(placed.some(p=>x<p.right+2&&x+width+2>p.left&&y<p.bottom+2&&y+height+2>p.top))return;
+        left=x;top=y;cost=distance;
+      }
       // Slide labels sideways before moving them away from their subject.
       for(const dy of [0,-1,1,-2,2,-3,3,-4,4]){
         for(const dx of [0,-.25,.25,-.5,.5,-.75,.75,-1,1]){
-          const x=clampX(cx+dx*width),y=clampY(cy+dy*(height+3));
-          const distance=Math.abs(x+width/2-cx)+Math.abs(y+height/2-cy)*1.6;
-          if(distance>=cost)continue;
-          if(!placed.some(p=>x<p.right+2&&x+width+2>p.left&&y<p.bottom+2&&y+height+2>p.top)){
-            left=x;top=y;cost=distance;
-          }
+          consider(clampX(cx+dx*width),clampY(cy+dy*(height+3)));
         }
         if(cost<1)break;
       }
+      if(!Number.isFinite(cost)){
+        for(let y=4;y+height<h-4;y+=height+3){
+          for(let x=4;x+width<w-4;x+=Math.max(8,Math.floor(width/3)))consider(x,y);
+        }
+      }
+      const omit=el.dataset.type==='message'&&cost>Math.max(80,w*.19);
+      el.style.visibility=omit?'hidden':'';
+      if(omit)continue;
       el.style.left=left+'px';
       el.style.top=top+'px';
       placed.push({left,right:left+width,top,bottom:top+height});
@@ -226,11 +315,17 @@ export function office(stage,choose) {
     texture.colorSpace=T.SRGBColorSpace;
     const face=new T.Mesh(new T.PlaneGeometry(span,3.2),new T.MeshBasicMaterial({map:texture}));
     face.position.z=.075;base.add(face);
-    const lanes=['Doing','Blocked','Ready','Closed'];
     const colors=['#d7e4ba','#f4caba','#f6dfa7','#d7e1d7'];
     const slots=new Map(),hits=[];
     function draw(exclude){
       hits.length=0;
+      slots.clear();
+      const {columns,count,index}=cardPages(data.cards,page);
+      page=index;
+      pager.hidden=count===1;
+      pager.querySelector('span').textContent='Kanban '+(index+1)+' / '+count;
+      pager.querySelector('.prev').disabled=index===0;
+      pager.querySelector('.next').disabled=index===count-1;
       const boardLight=ctx.createLinearGradient(0,0,0,700);
       boardLight.addColorStop(0,'#fff7dd');boardLight.addColorStop(1,'#eadac0');
       ctx.fillStyle=boardLight;ctx.fillRect(0,0,1600,700);
@@ -238,16 +333,14 @@ export function office(stage,choose) {
       ctx.lineWidth=7;ctx.strokeStyle='#493622';
       ctx.strokeRect(38,28,51,48);ctx.fillRect(51,30,6,45);ctx.fillRect(70,30,6,45);
       ctx.fillRect(38,42,50,5);
-      const visible=lanes.filter(l=>l!=='Closed'||data.cards.some(c=>c.lane===l));
-      const size=1560/visible.length;
-      visible.forEach((lane,i)=>{
+      const size=1560/columns.length;
+      columns.forEach(({lane,cards,visible},i)=>{
         const x=20+i*size;
-        const cards=data.cards.filter(c=>c.lane===lane);
         ctx.fillStyle='#f0e6d6';ctx.fillRect(x,105,size-14,570);
         ctx.fillStyle=colors[i];ctx.fillRect(x,105,size-14,84);
         ctx.fillStyle='#44362a';ctx.font='bold 47px system-ui';
         ctx.fillText((lane==='Doing'?'Working':lane)+' ('+cards.length+')',x+18,163,size-40);
-        cards.slice(0,5).forEach((card,j)=>{
+        visible.forEach((card,j)=>{
           const y=202+j*93;
           slots.set(card.id,{x:((x+size/2)/1600-.5)*span,y:2.55+1.6-(y+39)*3.2/700});
           if(card.id===exclude)return;
@@ -513,18 +606,19 @@ export function office(stage,choose) {
       scene.remove(room);
     }
     room=group(scene,0,0,0);people=[];
-    const guests=data.agents.filter(a=>a.chatting||a.status==='Idle'||a.status==='Quiet'||a.status==='Blocked');
+    const guests=pairGuests(data.agents.filter(a=>a.chatting||a.status==='Idle'||a.status==='Quiet'||a.status==='Blocked'));
     // A visitor who arrives in the lounge needs a desk only after starting work.
     // Once assigned, keep the same desk even while the owner steps away.
     seats=assignSeats(seats,data.agents.filter(a=>!guests.includes(a)||seats.includes(a.name)));
     const occupants=new Map(data.agents.map(a=>[a.name,a]));
     stage.dataset.desks=String(seats.length);
-    const cols=wide?Math.min(4,seats.length):3;
-    const rows=Math.ceil(seats.length/cols);
-    width=wide?Math.max(14.4,cols*3.1+3.1):11.5;
     lounges=Math.max(lounges,Math.ceil(guests.length/2));
-    const loungeSpacing=3.55;
-    depth=6.98+rows*2.7+Math.max((lounges-1)*loungeSpacing,Math.floor(Math.max(0,data.devices.length-1)/2)*1.8);
+    const plan=floorPlan(seats.length,lounges,data.devices.length,wide);
+    ({width,depth}=plan);
+    const {cols,centers,lounge}=plan;
+    const extent=Math.max(10,Math.hypot(width,depth)/2+1);
+    Object.assign(light.shadow.camera,{left:-extent,right:extent,bottom:-extent,top:extent});
+    light.shadow.camera.updateProjectionMatrix();
     const back=-depth/2,left=-width/2;
     box(room,oak,0,-.17,0,width+.14,.3,depth+.14);
     box(room,kit.floor,0,-.025,0,width,.05,depth);
@@ -575,18 +669,16 @@ export function office(stage,choose) {
     if(wide)plant(left+.52,back+.74,1.2);
     plant(width/2-1.42,depth/2-.52,.81);
     wallClock(wide?book-1.46:4.34,back);
-    const lounge=back+4.64+rows*2.7;
-    for(let i=0;i<lounges;i++){
-      const z=lounge+i*loungeSpacing;
-      cyl(room,0xc9945f,.65,.025,z,5.44,.04,3.61);
-      cyl(room,kit.weave,.65,.051,z,5.3,.02,3.49);
-      shadow(room,.65,.07,z,2.42,2.05);
-      for(const dx of [-.32,.32])for(const dz of [-.32,.32])cyl(room,oak,.65+dx,.41,z+dz,.12,.68,.12);
-      cyl(room,oak,.65,.79,z,1.53,.145,1.53);
-      plant(.84,z-.19,.34,.87);
-      for(let j=0;j<2;j++)box(room,j?0xb58a52:0x535f55,.49,.904+j*.064,z+.18,.53,.06,.36).rotation.y=-.17+j*.29;
+    for(const {x,z} of centers){
+      cyl(room,0xc9945f,x,.025,z,5.44,.04,3.61);
+      cyl(room,kit.weave,x,.051,z,5.3,.02,3.49);
+      shadow(room,x,.07,z,2.42,2.05);
+      for(const dx of [-.32,.32])for(const dz of [-.32,.32])cyl(room,oak,x+dx,.41,z+dz,.12,.68,.12);
+      cyl(room,oak,x,.79,z,1.53,.145,1.53);
+      plant(x+.19,z-.19,.34,.87);
+      for(let j=0;j<2;j++)box(room,j?0xb58a52:0x535f55,x-.16,.904+j*.064,z+.18,.53,.06,.36).rotation.y=-.17+j*.29;
       for(const side of [-1,1]){
-        const seat=group(room,.65+side*1.59,0,z);
+        const seat=group(room,x+side*1.59,0,z);
         seat.rotation.y=-side*.92;
         shadow(seat,0,.072,0,2.69,2.48);
         seat.scale.setScalar(1.17);
@@ -602,20 +694,25 @@ export function office(stage,choose) {
       const visiting=guests.includes(a);
       const row=Math.floor(i/cols),count=Math.min(cols,seats.length-row*cols);
       const x=.35+(i%cols-(count-1)/2)*Math.min(4.05,(width-1.6)/cols);
-      const station=desk(x,back+4.22+row*2.7,a,visiting);
+      const station=desk(x,back+4.22+row*plan.rowPitch,a,visiting);
       if(a&&!visiting)occupant(a,i,null,station);
     });
     guests.forEach((a,n)=>{
       const side=n%2?-1:1;
-      const spot=[.65-side*1.59,lounge+Math.floor(n/2)*loungeSpacing,side,n];
+      const {x,z}=centers[Math.floor(n/2)];
+      const spot=[x-side*1.59,z,side,n];
       const slot=seats.indexOf(a.name);
       occupant(a,slot<0?3+n:slot,spot,{chair:room});
     });
+    speakers=people.filter(p=>p.quote);
     skins.sync(people);
     for(const p of people){
+      p.label.el.title=p.label.el.textContent+' · Right-click to change skin';
+      p.label.el.setAttribute('aria-label',p.label.el.textContent);
       p.label.el.dataset.type='agent';
       p.label.el.dataset.key=p.name;
     }
+    tags.sort((a,b)=>Number(!!b.el.dataset.activity)-Number(!!a.el.dataset.activity));
     select(selected);
     if(previous && previous!==data && active && !paused){
       for(const card of data.cards){
@@ -652,11 +749,15 @@ export function office(stage,choose) {
       const w=stage.clientWidth,h=stage.clientHeight,aspect=w/h;
       if(!w||!h){dirty=true;return}
       if(renderer.domElement.clientWidth!==w||renderer.domElement.clientHeight!==h||renderer.getSize(new T.Vector2()).x!==w||renderer.getSize(new T.Vector2()).y!==h)renderer.setSize(w,h,false);
+      const crowded=seats.length>6||lounges>2;
       const distance=Math.max(21,depth*2.2);
+      const yawAngle=angle*(crowded ? .57 : 1);
       const targetY=1.41;
-      camera.position.set(distance*Math.sin(angle),targetY+distance*.515,distance*Math.cos(angle));
+      camera.position.set(distance*Math.sin(yawAngle),targetY+distance*(crowded ? .82 : .515),distance*Math.cos(yawAngle));
       camera.lookAt(0,targetY,0);
-      const span=Math.max((width+.5)/aspect,depth*.44+width*.11+3.55);
+      const span=crowded?Math.max((width*1.14+depth*.14)/aspect,depth*.68+width*.1+3.5)
+        :Math.max((width+.5)/aspect,depth*.44+width*.11+3.55);
+      camera.far=Math.max(130,distance*2);
       camera.aspect=aspect;
       camera.fov=T.MathUtils.radToDeg(2*Math.atan(span/(2*camera.position.length())));
       windows.position.x=angle>0?-width/2:width/2;
@@ -666,7 +767,9 @@ export function office(stage,choose) {
     }
     for(const p of people){
       if(p.quote){
-        const visible=p!==trip?.person&&(Math.floor(motionTime/3500)+p.index)%2===0;
+        const turn=Math.floor(motionTime/3500);
+        const speaking=speakers.length>2?speakers[turn%speakers.length]===p:(turn+p.index)%2===0;
+        const visible=p!==trip?.person&&speaking;
         if(p.quote.el.hidden===visible){p.quote.el.hidden=!visible;dirty=true}
       }
       if(p.skin){

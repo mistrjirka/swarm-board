@@ -9,6 +9,7 @@
 <main><div class="tabs"><button data-tab="office" aria-pressed="true">Office</button><button data-tab="tasks">Tasks</button><button data-tab="activity">Activity</button></div>
 <div class="grid" data-view="office">
 <section class="view"><div id="stage"><div id="hint">Loading office…</div></div>
+<div id="pager" hidden><button class="prev" aria-label="Previous Kanban page">‹</button><span aria-live="polite"></span><button class="next" aria-label="Next Kanban page">›</button></div>
 <time id="clock" title="Board host time"></time><div class="controls"><button id="pause">Pause motion</button><button id="rotate">Rotate view</button></div></section>
 <section id="detail" aria-label="Selection"></section>
 <section class="tasks"><h2>Task progress</h2><div id="queue">@@queue@@</div></section>

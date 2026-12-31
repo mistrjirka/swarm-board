@@ -168,7 +168,7 @@ export function inspector(onScene,onSelect,skin){
       const w=work.find(w=>same(a.name,w.agent)&&current(w)&&team.some(b=>b.name===a.name&&[...b.work,...b.blocked].includes(w.task)));
       const m=messages.find(m=>same(m.agent,a.name)&&m.target&&m.recent&&
         messages.some(r=>same(m.target,r.agent)&&same(r.target,m.agent)&&r.recent));
-      return {...a,title:w?(w.approach.length>=12?w.approach:tasks.find(t=>t.id===w.task).goal):'',quote:a.chatting&&m?{id:m.id,text:short(m.body,32)}:null};
+      return {...a,title:w?(w.approach.length>=12?w.approach:tasks.find(t=>t.id===w.task).goal):'',quote:a.chatting&&m?{id:m.id,target:m.target,text:short(m.body,32)}:null};
     });
     const display={...scene,agents,cards:tasks.map(t=>({...cards.get(t.id),title:t.goal})),
       devices:devices.map(d=>({...d,busy:!!d.bookings.length}))};

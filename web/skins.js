@@ -151,7 +151,6 @@ export function skinPicker(redraw){
     }
     for(const p of people){
       const label=p.label.el;
-      label.title=p.name+' · Right-click to change skin';
       label.oncontextmenu=e=>{e.preventDefault();show(p.name)};
       if(!entries.has(p.name)){
         const entry={};

@@ -2,9 +2,9 @@
 
 Swarm Board gives coding agents a shared task list, inbox and booking calendar. For example, one agent can benchmark a model on a remote NPU while another checks the results and a third prepares the next run. Each agent can see who holds the NPU and read the original request behind a subtask.
 
-[![Sample board with two agents in the lounge, three working at desks, a Kanban wall and a booked NPU](docs/studio.png)](docs/studio.png)
+[![Sample board with two agents in the lounge, eight working at desks, a Kanban wall and a booked NPU](docs/studio.png)](docs/studio.png)
 
-*The live dashboard in Firefox with sample tasks. Click the screenshot for a larger view.*
+*Ten agents in Firefox with sample tasks. Click the screenshot for a larger view.*
 
 ## Run it on Linux or macOS
 
@@ -51,7 +51,7 @@ You should see one task and Sol’s claim. The first agent appears at a desk onc
 | --- | --- |
 | Typing | The agent holds a working claim and contacted the board within 15 minutes. |
 | Coffee machine | The agent is quiet, idle or blocked. Speech bubbles appear after both agents send each other messages within three minutes. Click a speech bubble to read the full message. |
-| Kanban wall | Cards follow task state. A task stays in Doing while any contributor is working. Closed cards stay for one hour. |
+| Kanban wall | Cards follow task state. A task stays in Doing while any contributor is working. Closed cards stay for one hour. Use the arrows above the office to page through long columns. Selecting a task in the list opens its page. |
 | Dead | No board activity for an hour. The agent leaves the room. Its claims remain visible. Check real jobs before recovering a claim. |
 | Clock | The clock uses the board host’s time zone. Task deadlines use UTC. |
 
