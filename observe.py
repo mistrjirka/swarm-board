@@ -25,8 +25,25 @@ processes=None if ps is None or (ps.text or '').strip()=='N/A' else sum(
     Path(p.findtext('process_name','')).name not in {'kwin_wayland','Xwayland','gnome-shell','Xorg','plasmashell'}
     for p in ps.findall('process_info'))
 locked=None
+if lock_file:
+    import os
+    lock=Path.home()/lock_file
+    if lock.exists():
+        st=lock.stat()
+        key=(os.major(st.st_dev),os.minor(st.st_dev),st.st_ino)
+        locked=False
+        for line in Path('/proc/locks').read_text().splitlines():
+            for field in line.split():
+                if field.count(':')==2:
+                    a,b,i=field.split(':')
+                    if (int(a,16),int(b,16),int(i))==key:
+                        locked=True
 print(json.dumps([g.findtext('product_name'),metric('fb_memory_usage/free'),metric('fb_memory_usage/total'),metric('utilization/gpu_util'),processes,locked]))
 """
+
+
+def probe_script(index, lock_file=""):
+    return f"GPU_INDEX={str(index)!r}\nlock_file={lock_file!r}\n{PROBE}".encode()
 
 
 def sample(device):
@@ -46,7 +63,7 @@ def sample(device):
                     host,
                     "python3 -",
                 ],
-                input=PROBE.replace("GPU_INDEX", repr(str(index))).encode(),
+                input=probe_script(index, item.get("lock_file", "")),
                 timeout=12,
                 stderr=subprocess.DEVNULL,
             )

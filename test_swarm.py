@@ -25,6 +25,29 @@ class TestQueue(unittest.TestCase):
         self.clock.stop()
         chat.state, s.DB = self.old
 
+    def test_request_history_and_sync(self):
+        import coordination
+        child = s.task_create("A", "Part", "check", parent=self.t)["task"]
+        leaf = s.task_create("B", "Detail", "check", parent=child)["task"]
+        before = coordination.board_sync("B")
+        self.assertEqual(s.task_list(task=leaf)[0]["user_requests"], [])
+        text = "Původní zadání  \n" + "abc" * 5000
+        first = s.task_request("A", self.t, text)
+        self.assertFalse(s.task_request("A", child, text)["created"])
+        update = s.task_request("B", leaf, "Add costs")
+        self.assertGreater(update["request_id"], first["request_id"])
+        delta = coordination.board_sync("B", since=before["revision"])
+        self.assertEqual({t["task"] for t in delta["changed"]}, {self.t, child, leaf})
+        self.assertNotIn(text, str(delta))
+        self.assertTrue(all(t["request_id"] == update["request_id"] for t in delta["changed"]))
+        self.assertNotIn("user_requests", s.task_list()[0])
+        for task in (self.t, child, leaf):
+            detail = s.task_list(task=task)[0]
+            self.assertEqual(detail["root"], self.t)
+            self.assertEqual([x["text"] for x in detail["user_requests"]], [text, "Add costs"])
+        with self.assertRaises(ValueError):
+            s.task_create("A", "Bad", "check", parent=leaf, original_request=text)
+
     def test_work_across_independent_objectives(self):
         # A previous contribution and a quiet inbox must not hide a team effort.
         paper = s.task_create("A", "Paper", "verify", budget_minutes=120)["task"]

@@ -26,6 +26,15 @@ def setup(path):
    goal TEXT NOT NULL, check_result TEXT NOT NULL, priority INTEGER NOT NULL,
    parallel INTEGER NOT NULL, invited TEXT NOT NULL, created INTEGER NOT NULL,
    closed INTEGER, conclusion TEXT);
+  CREATE TABLE IF NOT EXISTS user_requests(
+   id INTEGER PRIMARY KEY, root INTEGER NOT NULL REFERENCES tasks(id),
+   agent TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS requests_by_root ON user_requests(root,id);
+  CREATE VIEW IF NOT EXISTS task_roots AS
+    WITH RECURSIVE tree(id,root) AS (
+      SELECT id,id FROM tasks WHERE parent IS NULL
+      UNION ALL SELECT t.id,p.root FROM tasks t JOIN tree p ON t.parent=p.id
+    ) SELECT * FROM tree;
   CREATE TABLE IF NOT EXISTS work(
    id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks(id), agent TEXT NOT NULL,
    approach TEXT NOT NULL, resource TEXT NOT NULL, state TEXT NOT NULL,
@@ -221,6 +230,35 @@ def task_deadline(agent: str, task: int, deadline: str) -> dict[str, Any]:
         return dict(task=task, notified=list(notices), **info)
 
 
+def record_request(c, root, agent, text):
+    if not text.strip():
+        raise ValueError("Provide the original shareable wording")
+    last = c.execute(
+        "SELECT id,text FROM user_requests WHERE root=? ORDER BY id DESC LIMIT 1",
+        (root,),
+    ).fetchone()
+    if last and last["text"] == text:
+        return dict(root=root, request_id=last["id"], created=False)
+    request_id = c.execute(
+        "INSERT INTO user_requests(root,agent,text,created) VALUES(?,?,?,?)",
+        (root, agent, text, int(time.time())),
+    ).lastrowid
+    return dict(root=root, request_id=request_id, created=True)
+
+
+def task_request(agent: str, task: int, text: str) -> dict[str, Any]:
+    """Append the user's exact shareable words to the root task. Use for an existing request or clarification received directly. Omit secrets and private material. Never quote a peer as the user."""
+    agent = actor(agent)
+    with transaction() as c:
+        task_row(c, task)
+        root = c.execute("SELECT root FROM task_roots WHERE id=?", (task,)).fetchone()[0]
+        task_row(c, root)
+        result = record_request(c, root, agent, text)
+        if result["created"]:
+            emit(c, agent, f"T{root} user wording updated. Check task_list(task={root}) against the current plan.")
+        return result
+
+
 def task_create(
     agent: str,
     goal: str,
@@ -231,8 +269,9 @@ def task_create(
     invite: str = "",
     deadline: str | None = None,
     budget_minutes: int | None = None,
+    original_request: str | None = None,
 ) -> dict[str, Any]:
-    """Queue an outcome. Use ISO deadline with offset or budget_minutes from now. Children inherit the earliest limit. Duplicates keep their original deadline. Priority 0-2 (2 urgent). Parallel allows distinct approaches. Invite asks one peer directly, without assigning them."""
+    """Queue an outcome. On a shared root, copy the user's exact shareable words into original_request before splitting work. Exclude secrets. Children inherit the request. Use task_request for later changes. Use ISO deadline with offset or budget_minutes from now. Children inherit the earliest limit. Duplicates keep their original deadline. Priority 0-2 (2 urgent). Parallel allows distinct approaches. Invite asks one peer directly, without assigning them."""
     agent = actor(agent)
     invite = label(invite) if invite else ""
     goal, check_result = clean(goal), clean(check_result)
@@ -241,6 +280,8 @@ def task_create(
     with transaction() as c:
         now = int(time.time())
         if parent is not None:
+            if original_request is not None:
+                raise ValueError("Children inherit the root request. Use task_request for an update.")
             task_row(c, parent)
             if timing(c, parent, now)["expired"]:
                 raise ValueError("Parent deadline reached")
@@ -249,7 +290,10 @@ def task_create(
             (parent, goal),
         ).fetchone()
         if other:
-            return dict(task=other["id"], created=False, **timing(c, other["id"], now))
+            info = dict(task=other["id"], created=False, **timing(c, other["id"], now))
+            if original_request is not None:
+                info["instruction"] = "Existing task unchanged. Check task_list and append missing wording with task_request."
+            return info
         task = c.execute(
             "INSERT INTO tasks(parent,creator,goal,check_result,priority,parallel,invited,created) VALUES(?,?,?,?,?,?,?,?)",
             (
@@ -263,6 +307,8 @@ def task_create(
                 int(time.time()),
             ),
         ).lastrowid
+        if original_request is not None:
+            record_request(c, task, agent, original_request)
         if deadline is not None or budget_minutes is not None:
             set_budget(c, task, deadline, budget_minutes, now)
         info = timing(c, task, now)
@@ -279,7 +325,7 @@ def task_create(
 def task_list(
     task: int | None = None, closed: bool = False, offset: int = 0
 ) -> list[dict]:
-    """List open tasks in priority order, 25 per page. Set closed for history. Children includes all direct IDs. Use open_children for pending work. A task ID includes attempts and child_results with conclusions. Deadline and wrap_at are UTC ISO. Other timestamps are Unix seconds."""
+    """List open tasks in priority order, 25 per page. Set closed for history. Children includes all direct IDs. Use open_children for pending work. With task=ID compare the root user_requests (agent-reported quotes, oldest first) against the plan before claiming or closing. A task ID includes attempts and child_results with conclusions. Deadline and wrap_at are UTC ISO. Other timestamps are Unix seconds."""
     with transaction(False) as c:
         if task is None:
             rows = c.execute(
@@ -310,6 +356,15 @@ def task_list(
                 child["id"] for child in children if child["closed"] is not None
             ]
             if task is not None:
+                item["root"] = c.execute(
+                    "SELECT root FROM task_roots WHERE id=?", (task,)
+                ).fetchone()[0]
+                item["user_requests"] = [
+                    dict(row) for row in c.execute(
+                        "SELECT id,agent,text,created FROM user_requests WHERE root=? ORDER BY id",
+                        (item["root"],),
+                    )
+                ]
                 item["child_results"] = [
                     dict(child) for child in children if child["closed"] is not None
                 ]
@@ -700,6 +755,7 @@ def register(server):
         hardware.gpu_finish,
         hardware.gpu_handoff,
         task_create,
+        task_request,
         task_deadline,
         task_list,
         task_claim,

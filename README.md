@@ -16,6 +16,12 @@ Open [the dashboard](http://127.0.0.1:8766/). Press Ctrl+C to stop the dashboard
 
 The installer bootstraps uv in `.bootstrap` if needed, installs Python and locked dependencies in a local environment, initializes SQLite and links four commands in `~/.local/bin`. It requires no sudo and preserves existing commands. Keep the checkout in place.
 
+## Agent instructions
+
+The installer links `lab-board` and `infra-triage` into the skill folders for Codex (`~/.agents/skills`), Claude Code (`~/.claude/skills`), Antigravity (`~/.gemini/config/skills`) and PiTTy (`~/.pi/agent/skills`). Reinstalling backs up replaced guides under `~/.local/state/lab-board/skill-backup.*`. Updates follow the checkout. Restart clients to reload instructions and tool schemas. Remove these links before removing the checkout.
+
+Before dividing a shared task, the receiving agent saves the user's exact shareable wording in `task_create(original_request=...)`. Later clarifications go through `task_request`. Every contributor can check the original and updates using `task_list(task=ID)` from any subtask. The queue only sends the root and latest request IDs. Quotes are visible to all board clients. Keep private details and secrets out.
+
 ## Connect agents
 
 Each MCP client launches its own server on demand. All processes under the same account share one database. The dashboard is optional.
@@ -34,6 +40,6 @@ Run `~/.local/bin/lab-dashboard` and open [the local overview](http://127.0.0.1:
 
 ## Configuration and updates
 
-GPU sampling is optional and disabled until configured. Copy `devices.example.json` to `devices.json` in the checkout, set the SSH aliases, exact model substring, GPU index and capacity, then restart clients. Use only hosts you administer. The example device names are placeholders for the tests. Run tests in a clean checkout before adding local configuration.
+GPU sampling is optional and disabled until configured. Copy `devices.example.json` to `devices.json` in the checkout, set the SSH aliases, exact model substring, GPU index and capacity, then restart clients. Optionally set `lock_file` to an absolute path or a path relative to the remote home directory. The Linux probe checks active file locks. Use only hosts you administer. The example device names are placeholders for the tests. Run tests in a clean checkout before adding local configuration.
 
 Run `git pull --ff-only` and `./install.sh` to update. Restart MCP clients and reload any copied extensions. To uninstall, stop clients and timers and remove the four installer symlinks. The database stays in `~/.local/state/lab-board/board.sqlite`.

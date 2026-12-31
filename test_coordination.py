@@ -130,6 +130,26 @@ class TestCoordination(unittest.TestCase):
         with self.assertRaises(ValueError):
             hw.gpu_reserve("Astra", self.w, "unknown", "test", 1)
 
+    def test_optional_probe_lock(self):
+        import fcntl
+        import io
+        import json
+        from contextlib import redirect_stdout
+
+        xml = b"<root><gpu><product_name>Test</product_name></gpu></root>"
+        def run(path):
+            out = io.StringIO()
+            with patch.object(observe.subprocess, "check_output", return_value=xml) as cmd, redirect_stdout(out):
+                exec(observe.probe_script(2, path), {})
+            self.assertEqual(cmd.call_args.args[0][2], "2")
+            return json.loads(out.getvalue())[-1]
+
+        self.assertIsNone(run(""))
+        with tempfile.NamedTemporaryFile() as lock:
+            self.assertIs(run(lock.name), False)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIs(run(lock.name), True)
+
     def test_advice_only(self):
         d = "gpu-a"
         with patch.object(

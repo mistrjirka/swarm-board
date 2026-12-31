@@ -191,15 +191,16 @@ def digest(value):
 
 
 def board_sync(agent: str, since: str = "") -> dict[str, Any]:
-    """Open queue plus unread_direct even on an empty delta. Call read with unread_direct.read if present. Pass back revision for changes and removed IDs. Unknown revision gives full snapshot. Check absolute deadlines before launch. Full evidence via task_list(task=ID)."""
+    """Open queue plus unread_direct even on an empty delta. Call read with unread_direct.read if present. Pass back revision for changes and removed IDs. Unknown revision gives full snapshot. Check absolute deadlines before launch. When request_id changes read user_requests via task_list(task=ID) and check for missed requirements."""
     import hardware
 
     agent = s.actor(agent)
     now = int(time.time())
     tasks = {}
     with s.transaction(False) as c:
-        for t in c.execute("""SELECT t.id,t.parent,t.priority,t.goal,t.parallel,b.deadline,b.wrap
-         FROM tasks t JOIN windows b USING(id) WHERE t.closed IS NULL ORDER BY priority DESC,t.id"""):
+        for t in c.execute("""SELECT t.id,t.parent,t.priority,t.goal,t.parallel,b.deadline,b.wrap,
+         r.root,(SELECT max(id) FROM user_requests WHERE root=r.root) AS request_id
+         FROM tasks t JOIN windows b USING(id) JOIN task_roots r USING(id) WHERE t.closed IS NULL ORDER BY priority DESC,t.id"""):
             end = t["deadline"]
             phase = (
                 "expired"
@@ -251,6 +252,8 @@ def board_sync(agent: str, since: str = "") -> dict[str, Any]:
                 else None,
                 task=t["id"],
                 parent=t["parent"],
+                root=t["root"],
+                request_id=t["request_id"],
                 goal=t["goal"][:180],
                 priority=t["priority"],
                 parallel=bool(t["parallel"]),

@@ -41,6 +41,25 @@ UV_PROJECT_ENVIRONMENT="$root/.venv" "$uv_bin" sync --locked
 for name in lab-board lab-watch lab-gpu lab-dashboard; do
     [ -L "$bin/$name" ] || ln -s "$root/bin/$name" "$bin/$name"
 done
+# Link the guides so git pull also updates installed instructions.
+install_guide() {
+    source_file=$1
+    dest=$2
+    mkdir -p "$(dirname "$dest")"
+    if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$source_file" ]; then
+        return
+    fi
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        backup=$(mktemp -d "$HOME/.local/state/lab-board/skill-backup.XXXXXXXX")
+        mv -T "$dest" "$backup/SKILL.md"
+        printf 'Saved previous %s in %s\n' "$dest" "$backup"
+    fi
+    ln -s "$source_file" "$dest"
+}
+for skills in .agents/skills .claude/skills .gemini/config/skills .pi/agent/skills; do
+    install_guide "$root/SKILL.md" "$HOME/$skills/lab-board/SKILL.md"
+    install_guide "$root/infra-triage/SKILL.md" "$HOME/$skills/infra-triage/SKILL.md"
+done
 printf 'MCP command: %s\nDashboard: %s\n' "$bin/lab-board" "$bin/lab-dashboard"
 if [ "$start" = yes ]; then
     exec "$bin/lab-dashboard" "$@"

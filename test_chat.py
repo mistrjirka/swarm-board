@@ -51,6 +51,7 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as stack:
             "post",
             "read",
             "task_create",
+            "task_request",
             "task_deadline",
             "task_list",
             "task_claim",
@@ -184,12 +185,15 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as stack:
         b, "tools/call", dict(name="read", arguments=dict(agent="B", watch_task=job)), 3
     )
     assert receive(b)["result"]["isError"]
-    parent = result(b, "task_create", agent="B", goal="Parent", check_result="Score")[
+    parent = result(b, "task_create", agent="B", goal="Parent", check_result="Score", original_request="Test  both.\nReport costs.")[
         "task"
     ]
     child = result(
         b, "task_create", agent="B", goal="Child", check_result="Score", parent=parent
     )["task"]
+    result(b, "task_request", agent="B", task=parent, text="Also time them.")
+    quotes = call(b, "task_list", task=child)[0]["user_requests"]
+    assert [q["text"] for q in quotes] == ["Test  both.\nReport costs.", "Also time them."]
     work = result(b, "task_claim", agent="C", task=child, approach="test")["work"]
     notice = result(
         b, "task_deadline", agent="B", task=parent, deadline=item["deadline"]
