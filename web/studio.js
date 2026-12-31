@@ -143,17 +143,29 @@ export function studioKit(shape, group, box, cyl, sphere){
       leaf.position.x=.15+.03*(j%3);
     }
   }
-  function windows(room,left,back){
-    const frame=group(room,left,0,back+3.45);
+  function windows(room,left,depth){
+    const frame=group(room,left,0,0);
     frame.rotation.y=Math.PI/2;
-    box(frame,oak,0,.65,0,7,1.3,.16);
-    box(frame,0x986237,0,5.47,0,7,1.58,.16);
-    for(let j=-15;j<=15;j++)box(frame,0x965b30,j*.22,.68,.088,.022,1.28,.018);
-    decal(frame,garden,0,3,-.06,7,3.54,true);
-    for(let j=-2;j<=2;j++)box(frame,black,j*1.72,3,0,.088,3.54,.14);
-    for(const y of [1.32,2.77,4.7])box(frame,black,0,y,0,7,.094,.14);
-    box(frame,oak,0,1.32,.19,7,.14,.56);
-    for(let j=0;j<5;j++)plant(frame,2.84-j*1.36,1.4,.22,j%2?.48:.73,j%2?0xa35e3a:0xf0cd96);
+    const bays=Math.max(2,Math.round(depth/1.76));
+    const pitch=depth/bays;
+    box(frame,oak,0,.65,0,depth,1.3,.16);
+    box(frame,0x986237,0,4.92,0,depth,.44,.16);
+    for(let x=-depth/2+.11;x<depth/2;x+=.22)box(frame,0x965b30,x,.68,.088,.022,1.28,.018);
+    for(let j=0;j<bays;j+=4){
+      const size=Math.min(bays-j,4)*pitch;
+      decal(frame,garden,-depth/2+j*pitch+size/2,3,-.06,size,3.54,true);
+    }
+    for(let j=0;j<=bays;j++)box(frame,black,j*pitch-depth/2,3,0,.088,3.54,.14);
+    for(const y of [1.32,2.77,4.7])box(frame,black,0,y,0,depth,.094,.14);
+    box(frame,oak,0,1.32,.19,depth,.14,.56);
+    for(let j=0;j<bays;j++){
+      if(j%3!==1)plant(frame,depth/2-(j+.5)*pitch,1.4,.22,j%2?.48:.73,j%2?0xa35e3a:0xf0cd96);
+    }
+    // A low rail completes the cutaway side without hiding the desks.
+    const rail=group(frame,0,0,-2*left);
+    box(rail,oak,0,.72,0,depth,.14,.2);
+    const posts=Math.ceil(depth/.55);
+    for(let i=1;i<posts;i++)box(rail,oak,i*depth/posts-depth/2,.35,0,.08,.7,.08);
     return frame;
   }
   const selection=new T.MeshBasicMaterial({color:0xffbd4a});

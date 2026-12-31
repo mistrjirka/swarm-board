@@ -71,6 +71,8 @@ The default address is loopback. For remote access, use an SSH tunnel or an encr
 
 ### Change an agent’s skin
 
+The first 12 agents get different shirt colors. Hats, hair and glasses vary too. Each agent keeps the same look when moving between a desk and the lounge.
+
 Right-click the character or select its name and choose **Change skin**. Choose a self-contained `.glb` file (10 MiB max), then click **Apply**. Use **Restore default** to undo it. The browser remembers the model for that exact agent name on this dashboard address. It never uploads the file.
 
 - **Head only** keeps the built-in body, hands and coffee mug. Use a head facing +Z with +Y up.

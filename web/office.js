@@ -27,6 +27,21 @@ export function assignSeats(previous, agents){
   return seats;
 }
 
+const colors=[0xc36031,0x788344,0x435f83,0x974667,0x258683,0xd09526,
+  0x73589b,0x3c6149,0xc04b40,0x85acc0,0x643e30,0xe5c68e];
+
+export function avatarStyle(index){
+  const turn=Math.floor(index/colors.length);
+  return {
+    shirt:colors[index%colors.length],
+    hat:colors[(index+turn*5)%colors.length],
+    cut:['cap','knit','hair','beret'][(index+turn)%4],
+    glasses:(index+turn)%3===2,
+    skin:[0xffd99d,0xf5c38e,0xc3865e,0xffdcaa,0xe9a775,0x975e44][index%6],
+    hair:[0x3a2521,0x8a4c26,0x281e25,0xad6e35,0x52332a][index%5]
+  };
+}
+
 // Reserve adjacent seats for agents who exchanged direct messages.
 export function pairGuests(guests){
   const remaining=new Map(guests.map(a=>[a.name.toLowerCase(),a]));
@@ -181,7 +196,7 @@ export function office(stage,choose) {
   const kit=studioKit(shape,group,box,cyl,sphere);
   const {soft,bevel,shadow,oak}=kit;
   const ink=0x383430,cream=0xffe8bc,sage=0x63734a;
-  const palette=[0xc36031,0x788344,0x485a64,0x738540,0xb45634,0xb47c42];
+  let appearances=[];
   const skins=skinPicker(()=>{if(latest)update(latest)});
   let selected,page=0,speakers=[];
   const pager=document.querySelector('#pager');
@@ -275,7 +290,10 @@ export function office(stage,choose) {
       placed.push({left:cx-rx,right:cx+rx,top:cy-ry,bottom:cy+ry});
     }
     const unit=h/(2*Math.tan(camera.fov*Math.PI/360)*camera.position.length());
+    const clock=clockHands[0].position;
+    reserve(clock.x,clock.y,clock.z,unit*.68,unit*.68);
     for(const {x,y} of panel.slots.values())reserve(x,y,-depth/2+.195,unit*.85,unit*.18);
+    reserve(0,3.8,-depth/2+.195,unit*panel.face.geometry.parameters.width/2,unit*.45);
     for(const p of people){
       const pos=p.head.getWorldPosition(point);
       reserve(pos.x,pos.y,pos.z,unit*.65,unit*.74);
@@ -587,21 +605,35 @@ export function office(stage,choose) {
     return {station:d,chair,outline,typing,x,z};
   }
 
-  function occupant(a,i,spot,desk){
+  function occupant(a,spot,desk){
+    const i=appearances.indexOf(a.name);
     const {station,chair,outline,typing,x,z}=desk;
-    const shirt=palette[i%palette.length],skin=[0xffd99d,0xffd599,0xfbc88c,0xffdcaa][i%4];
-    const hair=[0x3a2521,0x8a4c26,0x281e25,0x422c2a][i%4];
+    const {shirt,hat,cut,glasses,skin,hair}=avatarStyle(i);
     const body=group(chair,0,.64,0);
     soft(body,shirt,0,.36,0,.76,.9,.61);
     const head=group(body,0,1.03,0);
     // Keep the front of the face at z=.33 so sipping still meets the lip.
     soft(head,skin,0,.06,-.105,1.02,.81,.87);
     soft(head,hair,0,.15,-.285,1.075,.85,.66);
-    soft(head,shirt,0,.39,-.06,1.125,.61,1.03);
+    if(cut==='hair'){
+      soft(head,hair,0,.4,-.085,1.09,.49,.95);
+      for(const side of [-1,1])soft(head,hair,side*.4,.26,.23,.26,.35,.29);
+      soft(head,hair,-.17,.35,.31,.52,.28,.22).rotation.z=.22;
+    }else if(cut==='beret'){
+      soft(head,hat,0,.27,-.055,1.14,.18,1.02);
+      soft(head,hat,.075,.48,-.07,1.26,.43,1.07).rotation.z=-.16;
+      sphere(head,hat,.02,.69,-.04,.13,.14,.13);
+    }else{
+      soft(head,hat,0,.39,-.06,1.125,.61,1.03);
+      if(cut==='cap'){
+        soft(head,hat,0,.691,-.065,.124,.085,.124);
+        bevel(head,hat,0,.314,.361,.93,.069,.365).rotation.x=-.14;
+      }else{
+        soft(head,hat,0,.259,-.055,1.17,.169,1.065);
+        sphere(head,cream,0,.735,-.065,.22,.21,.22);
+      }
+    }
     soft(head,ink,0,.349,-.119,1.196,.762,.165);
-    soft(head,shirt,0,.691,-.065,.124,.085,.124);
-    soft(head,shirt,0,.259,-.055,1.17,.169,1.065);
-    const glasses=i%3===2;
     if(glasses)box(head,ink,0,.053,.359,.11,.033,.036);
     const hands=[], seated=[],sleeves=[];
     for(const side of [-1,1]){
@@ -686,6 +718,8 @@ export function office(stage,choose) {
     const guests=pairGuests(data.agents.filter(a=>a.chatting||a.status==='Idle'||a.status==='Quiet'||a.status==='Blocked'));
     // A visitor who arrives in the lounge needs a desk only after starting work.
     // Once assigned, keep the same desk even while the owner steps away.
+    // Keep an agent's look when they move between the desk and the lounge.
+    appearances=assignSeats(appearances,data.agents);
     seats=assignSeats(seats,data.agents.filter(a=>!guests.includes(a)||seats.includes(a.name)));
     const occupants=new Map(data.agents.map(a=>[a.name,a]));
     stage.dataset.desks=String(seats.length);
@@ -702,8 +736,8 @@ export function office(stage,choose) {
     box(room,0xe6cfb0,0,2.55,back,width,5.1,.14);
     box(room,oak,0,.13,back+.08,width,.26,.08);
     box(room,oak,0,5.08,back,width+.14,.13,.22);
-    shadow(room,0,.005,back+.11,width*2,1.8);
-    windows=kit.windows(room,left,back);
+    shadow(room,0,.005,back+.11,width,1.8);
+    windows=kit.windows(room,left,depth);
     // Warm pools of light on plaster and the wall under the bookcase.
     for(const side of [-1,1])kit.decal(room,kit.glow,side*2,4.23,back+.09,2.4,1.85,true);
     kit.decal(room,kit.glow,left+2.35,2.61,back+.093,2.88,3.54,true);
@@ -745,7 +779,7 @@ export function office(stage,choose) {
     }
     if(wide)plant(left+.91,back+1.97,.75);
     plant(width/2-1.87,depth/2-.51,.72);
-    wallClock(wide?book-1.83:4.52,back);
+    wallClock(wide?book-1.83:width/4+1.65,back);
     for(const {x,z} of centers){
       cyl(room,0xc9945f,x,.025,z,5.44,.04,3.61);
       cyl(room,kit.weave,x,.051,z,5.3,.02,3.49);
@@ -771,14 +805,13 @@ export function office(stage,choose) {
       const visiting=guests.includes(a);
       const {x,z}=stations[i];
       const station=desk(x,z,a,visiting);
-      if(a&&!visiting)occupant(a,i,null,station);
+      if(a&&!visiting)occupant(a,null,station);
     });
     guests.forEach((a,n)=>{
       const side=n%2?-1:1;
       const {x,z}=centers[Math.floor(n/2)];
       const spot=[x-side*1.59,z,side,n];
-      const slot=seats.indexOf(a.name);
-      occupant(a,slot<0?3+n:slot,spot,{chair:room});
+      occupant(a,spot,{chair:room});
     });
     speakers=people.filter(p=>p.quote);
     skins.sync(people);

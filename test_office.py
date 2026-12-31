@@ -156,6 +156,10 @@ def main():
             return stage.clientWidth <= innerWidth && canvas.width === stage.clientWidth;
         }""")
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
+        scene = stage.bounding_box()
+        clock = page.locator("#clock").bounding_box()
+        assert clock["y"] + clock["height"] <= scene["y"]
+        assert page.locator("#pause").bounding_box()["y"] >= scene["y"] + scene["height"]
         page.locator('[data-skin="head"]').click(button="right")
         page.click("#skin-reset")
         page.wait_for_selector("[data-skin]", state="detached", timeout=3000)

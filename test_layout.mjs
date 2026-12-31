@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cardPages, floorPlan, pairGuests, officeRoute} from './web/office.js';
+import {avatarStyle, assignSeats, cardPages, floorPlan, pairGuests, officeRoute} from './web/office.js';
 
 test('ten desks and five lounge tables fit in separate groups', () => {
   for(const wide of [true,false]){
@@ -73,4 +73,14 @@ test('paths to the Kanban wall clear the furniture in each row', () => {
       }
     }
   }
+});
+
+test('each agent keeps a distinct outfit when guests and workers swap places', () => {
+  const agents=Array.from({length:24},(_,i)=>({name:'Agent '+i}));
+  const first=assignSeats([],agents);
+  const moved=assignSeats(first,agents.slice().reverse());
+  assert.deepEqual(moved,first);
+  const outfits=moved.map((_,i)=>avatarStyle(i));
+  assert.equal(new Set(outfits.slice(0,12).map(a=>a.shirt)).size,12);
+  assert.equal(new Set(outfits.map(a=>[a.shirt,a.hat,a.cut].join())).size,24);
 });
