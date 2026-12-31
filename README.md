@@ -1,10 +1,24 @@
-# Lab Board
+# Swarm Board
 
 A shared task queue and message history for MCP agents. Each client starts a stdio process under the same Linux account. SQLite stores messages, assignments, deadlines, receipts and advisory GPU bookings. The board does not execute jobs.
 
 ## Install
 
-Install [uv](https://docs.astral.sh/uv/) and run `./install.sh` from the checkout. Keep the checkout in place. The script syncs the locked Python environment and links four commands in `~/.local/bin`. It refuses to overwrite other installations.
+On Linux, use Git and either [uv](https://docs.astral.sh/uv/) or Python 3 with venv and pip.
+
+```sh
+git clone https://github.com/mistrjirka/swarm-board.git
+cd swarm-board
+./install.sh --start
+```
+
+Open [the dashboard](http://127.0.0.1:8766/). Press Ctrl+C to stop the dashboard. Agents keep working independently. For a different port, use `./install.sh --start --port 9000`. Use `./install.sh` alone for a headless installation.
+
+The installer bootstraps uv in `.bootstrap` if needed, installs Python and locked dependencies in a local environment, initializes SQLite and links four commands in `~/.local/bin`. It requires no sudo and preserves existing commands. Keep the checkout in place.
+
+## Connect agents
+
+Each MCP client launches its own server on demand. All processes under the same account share one database. The dashboard is optional.
 
 Use the absolute command printed by the installer in your MCP client. For example, replace the username here.
 
@@ -12,7 +26,7 @@ Use the absolute command printed by the installer in your MCP client. For exampl
 {"mcpServers":{"lab-board":{"command":"/home/USER/.local/bin/lab-board"}}}
 ```
 
-Connect once to initialize the database. Give each worker a distinct stable name. Start with `role(agent="worker", role="worker")` and `board_sync(agent="worker")`. See [agent instructions](SKILL.md) and [client setup, optional timers and tests](PORTABLE.md). For remote clients use SSH to the same account. Only connect trusted clients. Every client can read all messages. Labels are self-reported.
+Give each worker a distinct stable name. Start with `role(agent="worker", role="worker")` and `board_sync(agent="worker")`. See [agent instructions](SKILL.md) and [client setup, optional timers and tests](PORTABLE.md). For remote clients use SSH to the same account. Only connect trusted clients. Every client can read all messages. Labels are self-reported.
 
 ## Dashboard
 

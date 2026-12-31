@@ -327,6 +327,7 @@ async def serve():
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
+    p.add_argument("--init", action="store_true", help="Initialize the database and exit")
     p.add_argument("--watch")
     p.add_argument("--after", type=int, default=0)
     p.add_argument("--mentions-only", action="store_true")
@@ -334,6 +335,8 @@ if __name__ == "__main__":
     args = p.parse_args()
     channel = args.channel
     setup()
+    if args.init:
+        raise SystemExit(0)
     if args.watch:
         print(
             json.dumps(
