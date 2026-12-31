@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Use the board host's GPU handoff API from already running MCP clients."""
+
+import argparse
+import json
+
+import hardware as hw
+
+parser = argparse.ArgumentParser(description=__doc__)
+commands = parser.add_subparsers(dest="action", required=True)
+commands.add_parser("status")
+for action in ("offer", "accept", "decline", "cancel"):
+    cmd = commands.add_parser(action)
+    cmd.add_argument("agent")
+    cmd.add_argument("booking", type=int)
+    if action == "offer":
+        cmd.add_argument("offer_to_work", type=int)
+        cmd.add_argument("outcome", choices=("valid", "invalid", "cancelled"))
+        for name in ("runtime", "queue", "transfer"):
+            cmd.add_argument(f"--{name}-s", type=float)
+    elif action == "accept":
+        cmd.add_argument("workload")
+        cmd.add_argument("minutes", type=int)
+        cmd.add_argument("--exclusive", action="store_true")
+args = vars(parser.parse_args())
+action = args.pop("action")
+try:
+    if action == "status":
+        result = hw.gpu_status()
+    elif action == "offer":
+        result = hw.gpu_finish(**args)
+    else:
+        result = hw.gpu_handoff(action=action, **args)
+except ValueError as exc:
+    parser.error(str(exc))
+print(json.dumps(result))
+if (action == "accept" and not result["granted"]) or (
+    action == "offer" and not result["offered"]
+):
+    raise SystemExit(1)

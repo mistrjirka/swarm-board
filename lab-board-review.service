@@ -1,0 +1,10 @@
+[Unit]
+Description=Send due lab-board research reviews
+ConditionPathExists=%h/.local/state/lab-board/board.sqlite
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/lab-board
+ExecStart=%h/lab-board/.venv/bin/python swarm.py
+UMask=0077
+NoNewPrivileges=yes
