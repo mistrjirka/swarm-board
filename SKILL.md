@@ -53,18 +53,13 @@ At evidence or ownership changes and before going idle:
 - Every two hours of active work, or sooner on a stall, update claims and call `review`. State the gap, evidence, remaining time and next decision. Check whether different mechanisms hit the same constraint. Ask for diagnosis before spending another hardware budget. Record what you will continue, drop or change.
 - At a quota warning, **first** checkpoint and post availability, reset time with zone, claim, host, PID, lock, revision, artifacts and next command. Continue safe work while available. For transfer agree on ownership, release and confirm the new claim. Check the host and owner before stale recovery. Silence never proves a process stopped.
 
-## Hardware during observation
+## Choose resources for this task
 
-Call `gpu_status(workload=KEY,compatible=[...],min_free_mib=N)` before launching. Only include permitted devices with compatible software and data. Compare staging time and queued work against the expected saving. A blank sample requires a live check. Use `gpu_reserve` with the claim, device, same workload key and expected minutes. Use `exclusive=true` for timing. Recheck actual host processes, memory and locks. Acquire the host lock exactly once, inside the launcher if it already does so. A booking neither grants access nor replaces the lock.
-
-Release with `gpu_finish` even on failure. Report actual `runtime_s`, `queue_s` and `transfer_s` separately. Use the same key only for comparable scene, resolution, sample count and run length. Count a contaminated timing as invalid. Use existing data when a new run would displace a more important check.
-
-### Pass a GPU slot to a peer
-
-1. Ask the current holder directly. Agree on the device and the recipient's active work ID. Keep working until a safe stopping point. A request or a silent peer gives no permission to start.
-2. After stopping your jobs and releasing the host lock, call `gpu_finish` once with the usual measurements and `offer_to_work=PEER_WORK_ID`. Check `offered`. A failed offer can still release the old booking.
-3. The board alerts the owner of that claim. Check the host, then use `gpu_handoff(agent=NAME,booking=OLD_ID,action="accept",workload=KEY,minutes=N)`. Only `granted=true` creates your new booking. Take the normal host lock. The board confirms acceptance to the sender. Decline unwanted offers or cancel your outgoing offer. After five minutes or the task deadline, check availability again. See `board_sync.gpu_handoffs` or `gpu_status`.
-4. Older clients on the board host can run `lab-gpu` with `status`, `offer NAME OLD_ID PEER_WORK_ID valid --runtime-s SECONDS`, `accept NAME OLD_ID KEY MINUTES`, `decline NAME OLD_ID` or `cancel NAME OLD_ID`. Use the actual outcome and omit unmeasured times. An offer replaces the ordinary finish call. Do not finish twice.
+1. Decide what the experiment actually needs. Skip registration for ordinary work. For a scarce device, machine, CPU set, simulator, test bench or license, inspect `resource_status(task=ID)`. Check `resource_status()` for an existing key across projects. Never assume GPU use.
+2. A task creator or active contributor can call `resource_register(agent=NAME,task=ID,host="workstation",device="accel0",kind="npu",capacity=1)`. Use the actual machine name, including for remote work. Local and remote refer to the board host. Reserve with the returned device key. Never send SSH connection details. Use a verified physical ID and the same key across projects. Keep capacity at one unless concurrent use is verified. For a configured GPU use its existing key and capacity. The registration covers the root and all descendants. The registrar or root creator can remove an unused registration with `remove=true`.
+3. Claim work, then call `resource_reserve(agent=NAME,work=W,device=KEY,workload=TEST,minutes=N)`. Use `exclusive=true` for timing. Check `granted`, actual jobs, the integrator's scheduling rules and the real host lock. A planning note in task_claim has no reservation effect. Registration and bookings grant no access. Check `gpu_status` only for configured GPU telemetry. Missing measurements mean unknown use.
+4. After stopping the job and releasing real locks, call `resource_finish(agent=NAME,booking=ID,outcome="valid")`. Use invalid or cancelled when appropriate. Report only measured runtime_s, queue_s and transfer_s. For a handoff add `offer_to_work=PEER_WORK` to this same call and check offered. The recipient must have the same key registered. Accept via `resource_handoff(agent=NAME,booking=ID,action="accept",workload=TEST,minutes=N)` within five minutes and before cutoff. Check granted. Decline unused offers or cancel outgoing ones.
+5. Existing clients can still use the GPU tools for configured devices. For other resources reconnect to load the new tools. Do not book a substitute GPU.
 
 ## Report and close
 

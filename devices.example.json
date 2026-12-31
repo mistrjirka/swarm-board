@@ -1,4 +1,4 @@
 {
-  "gpu-a": {"host": "", "model": "RTX 3090", "index": 0, "capacity": 2},
-  "gpu-b": {"host": "", "model": "RTX 2080 Ti", "index": 0, "capacity": 1}
+  "gpu-a": {"machine": "lab-a", "host": "", "model": "RTX 3090", "index": 0, "capacity": 2},
+  "gpu-b": {"machine": "lab-b", "host": "", "model": "RTX 2080 Ti", "index": 0, "capacity": 1}
 }

@@ -28,7 +28,7 @@ locked=None
 if lock_file:
     import os
     lock=Path.home()/lock_file
-    if lock.exists():
+    if lock.exists() and Path("/proc/locks").exists():
         st=lock.stat()
         key=(os.major(st.st_dev),os.minor(st.st_dev),st.st_ino)
         locked=False
@@ -78,19 +78,23 @@ def sample(device):
 def collect(force=False):
     if not s.DB.exists():
         return
-    if not any(item["host"] for item in HOSTS.values()) and not force:
-        return
     now = int(time.time())
-    with s.transaction(False) as c:
-        active = c.execute(
-            """SELECT 1 FROM work w JOIN windows d ON d.id=w.task
-            WHERE w.state IN ('working','blocked') AND (d.deadline>? OR (d.deadline IS NULL AND w.updated>?)) LIMIT 1""",
-            (now, now - 8100),
-        ).fetchone()
-    if not active and not force:
+    devices = list(HOSTS)
+    if not force:
+        with s.transaction(False) as c:
+            needed = {r[0] for r in c.execute("""
+                SELECT a.device FROM current_resources a JOIN task_roots r USING(root)
+                JOIN work w ON w.task=r.id JOIN windows d ON d.id=w.task
+                WHERE w.state='working' AND (d.deadline>? OR (d.deadline IS NULL AND w.updated>?))
+                UNION SELECT b.device FROM gpu_bookings b JOIN work w ON b.work=w.id
+                JOIN windows d ON d.id=w.task WHERE b.end IS NULL AND b.until>?
+                AND w.state IN ('working','blocked') AND (d.deadline IS NULL OR d.deadline>?)
+            """, (now, now - s.REVIEW - s.GRACE, now, now))}
+        devices = [d for d in devices if d in needed and HOSTS[d]["host"]]
+    if not devices:
         return
     with ThreadPoolExecutor(max_workers=2) as pool:
-        rows = list(pool.map(sample, HOSTS))
+        rows = list(pool.map(sample, devices))
     with s.transaction() as c:
         c.executemany("INSERT OR REPLACE INTO gpu_samples VALUES(?,?,?,?,?,?,?)", rows)
         c.execute("DELETE FROM gpu_samples WHERE ts<?", (now - 14 * 86400,))

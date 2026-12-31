@@ -51,7 +51,7 @@ install_guide() {
     fi
     if [ -e "$dest" ] || [ -L "$dest" ]; then
         backup=$(mktemp -d "$HOME/.local/state/lab-board/skill-backup.XXXXXXXX")
-        mv -T "$dest" "$backup/SKILL.md"
+        mv "$dest" "$backup/SKILL.md"
         printf 'Saved previous %s in %s\n' "$dest" "$backup"
     fi
     ln -s "$source_file" "$dest"

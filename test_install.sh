@@ -15,7 +15,10 @@ trap cleanup EXIT
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$HOME/.cache/uv}"
 export HOME="$tmp/home"
 mkdir -p "$HOME" "$tmp/clean checkout"
-git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$tmp/clean checkout"
+git ls-files | while IFS= read -r path; do
+    mkdir -p "$tmp/clean checkout/$(dirname "$path")"
+    cp -P "$path" "$tmp/clean checkout/$path"
+done
 cd "$tmp/clean checkout"
 ./install.sh
 test -s "$HOME/.local/state/lab-board/board.sqlite"
@@ -25,7 +28,9 @@ rm "$old"
 echo 'previous local guide' >"$old"
 ./install.sh --start --port 0 >"$tmp/start.log" &
 pid=$!
-for i in $(seq 1 100); do
+i=0
+while [ "$i" -lt 100 ]; do
+    i=$((i + 1))
     grep -q '^http://' "$tmp/start.log" && break
     kill -0 "$pid"
     sleep 0.1

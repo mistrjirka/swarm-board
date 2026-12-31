@@ -16,6 +16,7 @@ GRACE = 900
 def setup(path):
     import coordination
     import hardware
+    import resources
 
     global DB
     DB = path
@@ -54,7 +55,7 @@ def setup(path):
     ) SELECT * FROM tree;
   CREATE TABLE IF NOT EXISTS reviews(agent TEXT PRIMARY KEY,due INTEGER NOT NULL,notified INTEGER);
   """)
-        db.executescript(coordination.SCHEMA + hardware.SCHEMA)
+        db.executescript(coordination.SCHEMA + hardware.SCHEMA + resources.SCHEMA)
 
 
 @contextmanager
@@ -391,7 +392,7 @@ def task_claim(
     recover: int | None = None,
     estimate_minutes: int | None = None,
 ) -> dict[str, Any]:
-    """Take one experiment. Include validation in estimate_minutes. Check remaining_seconds and wrap_at before starting. Resource describes planned host/GPU or files, never locks them. Recover a stale claim by work ID only after checking owner and running processes."""
+    """Take one experiment. Include validation in estimate_minutes. Check remaining_seconds and wrap_at before starting. Resource is a planning note. Use resource_register and resource_reserve separately for shared slots. Recover a stale claim by work ID only after checking owner and running processes."""
     agent = actor(agent)
     approach = clean(approach)
     resource = clean(resource) if resource else ""
@@ -746,10 +747,13 @@ def remind():
 def register(server):
     import coordination
     import hardware
+    import resources
 
     for fn in (
         coordination.board_sync,
         coordination.diagnosis,
+        resources.resource_register,
+        resources.resource_status,
         hardware.gpu_status,
         hardware.gpu_reserve,
         hardware.gpu_finish,
@@ -765,6 +769,8 @@ def register(server):
         review,
     ):
         server.tool()(fn)
+    for fn in (hardware.gpu_reserve, hardware.gpu_finish, hardware.gpu_handoff):
+        server.tool(name=fn.__name__.replace("gpu_", "resource_"))(fn)
 
 
 if __name__ == "__main__":

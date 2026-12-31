@@ -193,11 +193,13 @@ def digest(value):
 def board_sync(agent: str, since: str = "") -> dict[str, Any]:
     """Open queue plus unread_direct even on an empty delta. Call read with unread_direct.read if present. Pass back revision for changes and removed IDs. Unknown revision gives full snapshot. Check absolute deadlines before launch. When request_id changes read user_requests via task_list(task=ID) and check for missed requirements."""
     import hardware
+    import resources
 
     agent = s.actor(agent)
     now = int(time.time())
     tasks = {}
     with s.transaction(False) as c:
+        inventory = resources.catalog(c, now)
         for t in c.execute("""SELECT t.id,t.parent,t.priority,t.goal,t.parallel,b.deadline,b.wrap,
          r.root,(SELECT max(id) FROM user_requests WHERE root=r.root) AS request_id
          FROM tasks t JOIN windows b USING(id) JOIN task_roots r USING(id) WHERE t.closed IS NULL ORDER BY priority DESC,t.id"""):
@@ -254,6 +256,7 @@ def board_sync(agent: str, since: str = "") -> dict[str, Any]:
                 parent=t["parent"],
                 root=t["root"],
                 request_id=t["request_id"],
+                resources=[key for key, entry in inventory.items() if t["root"] in entry["roots"]],
                 goal=t["goal"][:180],
                 priority=t["priority"],
                 parallel=bool(t["parallel"]),
@@ -284,6 +287,7 @@ def board_sync(agent: str, since: str = "") -> dict[str, Any]:
         revision=revision,
         unread_direct=unread,
         gpu_handoffs=handoffs,
+        resources=inventory,
         full=base is None,
         changed=[t for k, t in tasks.items() if (base or {}).get(k) != current[k]],
         removed=sorted(set(base or {}) - set(tasks)),

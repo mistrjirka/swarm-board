@@ -1,0 +1,21 @@
+name: Board checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: ./test_install.sh
+      - run: uv sync --locked
+      - run: .venv/bin/python -m unittest test_swarm test_coordination test_dashboard test_resources
+      - run: .venv/bin/python test_chat.py
+      - run: node test_watch.mjs

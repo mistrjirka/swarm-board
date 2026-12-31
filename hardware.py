@@ -1,6 +1,8 @@
 """Advisory GPU bookings. Only the local timer collects observations. No job control."""
 
 import json
+import os
+import resources
 from pathlib import Path
 import statistics
 import time
@@ -37,12 +39,10 @@ CREATE TRIGGER IF NOT EXISTS gpu_offer_close_v1 AFTER UPDATE OF state ON work
 CREATE TRIGGER IF NOT EXISTS gpu_accept_first_v1 BEFORE INSERT ON gpu_bookings
  WHEN EXISTS(SELECT 1 FROM pending_gpu_handoffs h WHERE h.device=NEW.device
  AND h.recipient=NEW.agent COLLATE NOCASE AND h.recipient_work=NEW.work AND h.expires>NEW.start)
- BEGIN SELECT RAISE(ABORT,'Pending GPU handoff: accept or decline it first. Check gpu_status.'); END;
+ BEGIN SELECT RAISE(ABORT,'Pending GPU handoff: accept or decline it first. Check resource_status.'); END;
 """
-config = Path(__file__).with_name("devices.json")
-if not config.exists():
-    config = config.with_name("devices.example.json")
-SETTINGS = json.loads(config.read_text())
+config = Path(os.environ.get("LAB_BOARD_DEVICES", Path(__file__).with_name("devices.json")))
+SETTINGS = json.loads(config.read_text()) if config.exists() else {}
 CAPACITY = {name: item["capacity"] for name, item in SETTINGS.items()}
 if any(type(n) is not int or n < 1 for n in CAPACITY.values()):
     raise ValueError("Device capacity must be a positive integer")
@@ -193,7 +193,8 @@ def gpu_reserve(
     """Record an advisory booking for an active claim. Use exclusive for timing. No host lock or access granted. Renew only with your matching booking ID."""
     agent = s.actor(agent)
     workload = s.clean(workload).lower()
-    if device not in DEVICES or minutes <= 0:
+    device = resources.canonical(device)
+    if minutes <= 0:
         raise ValueError("Unknown device or invalid duration")
     with s.transaction() as c:
         return _reserve(
@@ -217,6 +218,9 @@ def _reserve(c, now, agent, work, device, workload, minutes, exclusive, renew):
     ).fetchone()
     if not row:
         raise ValueError("Working claim owned by this label required")
+    capacity = resources.slots(c, device, work)
+    if capacity is None:
+        raise ValueError("Register the resource for this task first")
     until = now + minutes * 60
     if row["deadline"] is not None and until > row["deadline"]:
         return dict(granted=False, reason="past deadline")
@@ -239,10 +243,12 @@ def _reserve(c, now, agent, work, device, workload, minutes, exclusive, renew):
     pending = offers(c, now, device=device)
     if pending and (
         exclusive
-        or len(active) + len(pending) >= CAPACITY[device]
+        or len(active) + len(pending) >= capacity
         or any(h["recipient_work"] == work for h in pending)
     ):
         return dict(granted=False, reason="pending handoff", handoffs=pending)
+    if len(active) >= capacity:
+        return dict(granted=False, reason="resource fully booked", conflicts=active)
     n = len(active) + 1
     for x in active:
         c.execute("UPDATE gpu_bookings SET peak=max(peak,?) WHERE id=?", (n, x["id"]))
@@ -255,7 +261,7 @@ def _reserve(c, now, agent, work, device, workload, minutes, exclusive, renew):
         granted=True,
         booking=booking,
         until=until,
-        advisory=gpu_advice(c, device, workload, n),
+        advisory=gpu_advice(c, device, workload, n) if device in CAPACITY else "Confirm access and acquire any real lock before use.",
     )
 
 
@@ -277,7 +283,7 @@ def gpu_finish(
     transfer_s: float | None = None,
     offer_to_work: int | None = None,
 ) -> dict[str, Any]:
-    """Release after jobs stop. Optional offer_to_work targets a peer working claim. They must accept via gpu_handoff within five minutes. Report measured execution, queue and staging seconds separately. Invalid includes contaminated timings."""
+    """Release after jobs stop. Optional offer_to_work targets a peer working claim. They must accept via resource_handoff within five minutes. Report measured execution, queue and staging seconds separately. Invalid includes contaminated timings."""
     agent = s.actor(agent)
     if outcome not in ("valid", "invalid", "cancelled") or any(
         t is not None and t < 0 for t in (runtime_s, queue_s, transfer_s)
@@ -305,7 +311,7 @@ def gpu_finish(
             (offer_to_work, agent, now),
         ).fetchone()
         device = source["device"]
-        if not target or source["until"] <= now:
+        if not target or source["until"] <= now or not resources.slots(c, device, offer_to_work):
             return dict(
                 **result,
                 offered=False,
@@ -327,8 +333,8 @@ def gpu_finish(
         s.emit(
             c,
             agent,
-            f"GPU offer #{booking} on {device} for W{offer_to_work} until {s.utc(expires)}. "
-            f"Use gpu_handoff with booking={booking}, action=accept, workload and minutes, or decline. "
+            f"Resource offer #{booking} on {device} for W{offer_to_work} until {s.utc(expires)}. "
+            f"Use resource_handoff with booking={booking}, action=accept, workload and minutes, or decline. "
             "Older clients on the board host: lab-gpu accept NAME OLD_ID KEY MINUTES. Check host and locks. No automatic transfer.",
             peer,
         )
@@ -343,7 +349,7 @@ def gpu_handoff(
     minutes: int = 0,
     exclusive: bool = False,
 ) -> dict[str, Any]:
-    """Respond to a gpu_finish offer using the old booking ID. Only the recipient may accept or decline. Sender may cancel. Acceptance creates a new advisory booking. Check granted and host locks."""
+    """Respond to a resource_finish offer using the old booking ID. Only the recipient may accept or decline. Sender may cancel. Acceptance creates a new advisory booking. Check granted and host locks."""
     agent = s.actor(agent)
     if action not in ("accept", "decline", "cancel"):
         raise ValueError("Invalid handoff action")
@@ -354,7 +360,7 @@ def gpu_handoff(
             (booking, now),
         ).fetchone()
         if not h:
-            raise ValueError("No current offer for this booking. Check gpu_status.")
+            raise ValueError("No current offer for this booking. Check resource_status.")
         sender, peer, device = h["sender"], h["recipient"], h["device"]
         if agent != (sender if action == "cancel" else peer):
             raise ValueError("Only the designated participant may perform this action")
@@ -366,7 +372,7 @@ def gpu_handoff(
             s.emit(
                 c,
                 agent,
-                f"GPU offer #{booking} on {device} {state}. No transfer.",
+                f"Resource offer #{booking} on {device} {state}. No transfer.",
                 peer if action == "cancel" else sender,
             )
             return dict(granted=False, state=state)
@@ -374,7 +380,7 @@ def gpu_handoff(
             raise ValueError("Supply the expected duration in minutes")
         workload = s.clean(workload).lower()
         # One write transaction: failed acceptance leaves the offer available.
-        if len(live(c, device, now)) >= CAPACITY[device]:
+        if len(live(c, device, now)) >= (resources.slots(c, device, h["recipient_work"]) or 0):
             return dict(granted=False, reason="device fully booked")
         c.execute(
             "UPDATE gpu_handoffs SET state='accepted' WHERE booking=?", (booking,)
@@ -402,7 +408,7 @@ def gpu_handoff(
         s.emit(
             c,
             agent,
-            f"GPU offer #{booking} on {device} accepted by {agent} as booking #{new} for W{h['recipient_work']}.",
+            f"Resource offer #{booking} on {device} accepted by {agent} as booking #{new} for W{h['recipient_work']}.",
             sender,
         )
         return dict(**result, state="accepted", device=device, work=h["recipient_work"])

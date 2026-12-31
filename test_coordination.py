@@ -15,6 +15,11 @@ class TestCoordination(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        import json
+        fixture = json.loads(Path(__file__).with_name("devices.example.json").read_text())
+        for obj, attr, value in [(hw, "CAPACITY", {k:v["capacity"] for k,v in fixture.items()}),
+                                (hw,"DEVICES",tuple(fixture)), (observe,"HOSTS",fixture)]:
+            self.enterContext(patch.object(obj,attr,value))
         self.old = chat.state, s.DB
         chat.state = Path(tmp.name)
         chat.setup()
@@ -145,6 +150,8 @@ class TestCoordination(unittest.TestCase):
             return json.loads(out.getvalue())[-1]
 
         self.assertIsNone(run(""))
+        if not Path("/proc/locks").exists():
+            return
         with tempfile.NamedTemporaryFile() as lock:
             self.assertIs(run(lock.name), False)
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -254,7 +261,7 @@ class TestCoordination(unittest.TestCase):
         self.assertEqual(co.board_sync("Peer")["gpu_handoffs"], [])
         self.assertEqual(hw.gpu_status()["devices"][device]["reservations"], [])
         self.assertFalse(hw.gpu_reserve("Neon", work, device, "test", 5)["granted"])
-        self.assertIn("GPU offer", chat.messages("Neon", 0, True)[-1]["body"])
+        self.assertIn("Resource offer", chat.messages("Neon", 0, True)[-1]["body"])
         for agent, action in (
             ("Astra", "accept"),
             ("Peer", "decline"),

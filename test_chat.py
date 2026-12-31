@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as stack:
     def start(*args):
         p = subprocess.Popen(
             [sys.executable, "chat.py", *args],
-            env=dict(os.environ, HOME=home),
+            env=dict(os.environ, HOME=home, LAB_BOARD_DEVICES="devices.example.json"),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -62,6 +62,11 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as stack:
             "board_sync",
             "role",
             "diagnosis",
+            "resource_register",
+            "resource_status",
+            "resource_reserve",
+            "resource_finish",
+            "resource_handoff",
             "gpu_status",
             "gpu_reserve",
             "gpu_finish",
@@ -155,6 +160,8 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as stack:
     rev = result(b, "board_sync", agent="B")
     assert result(b, "board_sync", agent="B", since=rev["revision"])["changed"] == []
     assert result(b, "gpu_status")["devices"]["gpu-a"]["fresh"] is False
+    result(b,"resource_register",agent="B",task=job,device="lab/accel0",kind="npu")
+    assert result(a,"resource_status",task=job)["resources"]["lab/accel0"]["capacity"] == 1
     item = call(b, "task_list")[0]
     assert item["id"] == job and 7100 < item["remaining_seconds"] <= 7200
     assert (
@@ -387,7 +394,7 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as stack:
         return json.loads(
             subprocess.check_output(
                 [sys.executable, "lab-gpu", *map(str, args)],
-                env=dict(os.environ, HOME=home),
+                env=dict(os.environ, HOME=home, LAB_BOARD_DEVICES="devices.example.json"),
             )
         )
 
