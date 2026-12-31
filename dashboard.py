@@ -24,6 +24,7 @@ ASSETS = {
     "/details.js": "text/javascript",
     "/app.js": "text/javascript",
     "/office.js": "text/javascript",
+    "/studio.js": "text/javascript",
     "/skins.js": "text/javascript",
     "/vendor/GLTFLoader.min.js": "text/javascript",
     "/vendor/three.module.min.js": "text/javascript",
