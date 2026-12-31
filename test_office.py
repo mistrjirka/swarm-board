@@ -88,7 +88,8 @@ def main():
         )
         stack.callback(browser.close)
         page = browser.new_page(
-            viewport={"width": 1440, "height": 920}, reduced_motion="no-preference"
+            viewport={"width": 1440, "height": 920}, device_scale_factor=1,
+            reduced_motion="no-preference",
         )
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -148,9 +149,14 @@ def main():
         page.wait_for_selector("#stage[data-moving]", state="detached", timeout=12000)
         page.locator("#pause").click()
         page.set_viewport_size({"width": 390, "height": 864})
-        page.wait_for_timeout(500)
+        # A software renderer may still be drawing the desktop frame after resize.
+        page.wait_for_function("""() => {
+            const stage = document.querySelector('#stage');
+            const canvas = stage.querySelector('canvas');
+            return stage.clientWidth <= innerWidth && canvas.width === stage.clientWidth;
+        }""")
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
-        page.locator('[data-skin="head"]').click(button="right",timeout=4000)
+        page.locator('[data-skin="head"]').click(button="right")
         page.click("#skin-reset")
         page.wait_for_selector("[data-skin]", state="detached", timeout=3000)
         page.locator("button.desk-label", has_text="Oak").click()
