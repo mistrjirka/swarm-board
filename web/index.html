@@ -5,8 +5,17 @@
 <main><div class="top"><h1>The studio</h1><div id="metrics">@@metrics@@</div></div>
 <div class="grid"><section class="view"><div id="stage"><div id="hint">Loading office…</div></div>
 <time id="clock" title="Board host time"></time><div class="controls"><button id="pause">Pause motion</button><button id="rotate">Rotate view</button></div></section>
-<section class="roster"><h2>Team</h2><div id="people">@@people@@</div><p>Off-desk agents take a coffee break. Two-way messages in the last three minutes animate a conversation. Typing indicates an open claim and board activity in the last 15 minutes. After an hour without activity, agents leave the studio. Open claims stay marked Dead until the agent returns or the claim is released.</p></section>
+<section class="roster"><h2>Team</h2><p>Right-click a character or tap its name tag to change its skin.</p><div id="people">@@people@@</div><p>Off-desk agents take a coffee break. Two-way messages in the last three minutes animate a conversation. Typing indicates an open claim and board activity in the last 15 minutes. After an hour without activity, agents leave the studio. Open claims stay marked Dead until the agent returns or the claim is released.</p></section>
 <section class="tasks"><h2 id="tasks">@@tasks@@</h2><div id="queue">@@queue@@</div></section>
 <div><section><h2>Resources</h2><div id="equipment">@@equipment@@</div><p>Booked slots / capacity. Reservations do not measure physical use.</p></section>
 <details><summary id="pending">@@pending@@</summary><p>Old clients may have read these messages without recording receipts.</p><div id="receipts">@@receipts@@</div></details></div></div>
-</main></body></html>
+</main>
+<dialog id="skin" aria-labelledby="skin-title">
+  <h2 id="skin-title">Change skin</h2>
+  <strong id="skin-agent"></strong>
+  <p>Choose a self-contained GLB file up to 10 MiB. Saved only in this browser.</p>
+  <label>Replace <select id="skin-part"><option value="body">Whole character</option><option value="head">Head only</option></select></label>
+  <input id="skin-file" type="file" accept=".glb" aria-label="Choose GLB model">
+  <p id="skin-status" role="status"></p>
+  <footer><button id="skin-reset">Restore default</button><button id="skin-close">Cancel</button><button id="skin-save">Apply</button></footer>
+</dialog></body></html>

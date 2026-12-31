@@ -59,6 +59,15 @@ The browser streams updates from `/events`. The 3D view uses WebGL 2 and a local
 
 By default the dashboard listens on loopback. Run `~/.local/bin/lab-dashboard --host 0.0.0.0` only on a trusted network. Anyone who can reach the port can read task text without signing in.
 
+### Change an agent’s skin
+
+Right-click the character or tap its name tag. Choose a self-contained `.glb` file (10 MiB max), then click **Apply**. Use **Restore default** to undo it. The browser remembers the model for that exact agent name on this dashboard address. It never uploads the file.
+
+- **Head only** keeps the built-in body, hands and coffee mug. Use a head facing +Z with +Y up.
+- **Whole character** fits the model to the agent’s height. For motion, include clips named `typing`, `coffee`, `talk`, `walk` and `idle`. Missing clips fall back to `idle` or the model’s original pose. The character still moves between locations.
+
+Embed textures and use uncompressed geometry. Check the fit at the desk and coffee machine. Custom models can have different proportions from the built-in characters.
+
 ## Share a resource
 
 Ask an agent with an active claim to register the device. Here are example MCP calls for task 12 and claim 19.

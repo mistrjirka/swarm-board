@@ -21,6 +21,8 @@ ASSETS = {
     "/style.css": "text/css",
     "/app.js": "text/javascript",
     "/office.js": "text/javascript",
+    "/skins.js": "text/javascript",
+    "/vendor/GLTFLoader.min.js": "text/javascript",
     "/vendor/three.module.min.js": "text/javascript",
     "/vendor/three.core.min.js": "text/javascript",
 }
@@ -338,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'",
+            "default-src 'self'; connect-src 'self' blob:; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'",
         )
         self.send_header("Content-Length", str(len(page)))
         self.end_headers()

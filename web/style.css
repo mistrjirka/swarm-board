@@ -21,8 +21,13 @@ em{background:#fce8d7;padding:5px;border-radius:5px;max-width:24%}.tasks article
 
 [hidden]{display:none!important}
 
-.desk-label{position:absolute;color:#fff;padding:4px 11px;font:600 14px/1.3 system-ui,sans-serif;white-space:nowrap;max-width:35%;overflow:hidden;text-overflow:ellipsis;border-radius:20px;box-shadow:0 2px 6px #4021002b}
-@media(max-width:620px){.desk-label{font-size:11px;padding:3px 6px;max-width:40%}}
+.desk-label{position:absolute;background:var(--accent);color:#fff;padding:4px 11px;font:600 14px/1.3 system-ui,sans-serif;white-space:nowrap;max-width:35%;overflow:hidden;text-overflow:ellipsis;border-radius:20px;box-shadow:0 2px 6px #4021002b}
+.desk-label[data-activity]{color:#39291e;background:#fff9edeb;font-size:12px;padding:1px 6px;border-radius:6px;max-width:min(16ch,32%);box-shadow:0 1px 2px #4021001f}
+.desk-label[data-activity]::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--accent);margin:0 4px 2px 0}
+@media(max-width:620px){
+  .desk-label{font-size:11px;padding:3px 6px;max-width:40%}
+  .desk-label[data-activity]{font-size:11px;padding:1px 4px}
+}
 .view,.roster{grid-column:1/-1}
 #people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr));column-gap:26px}
 .roster h2{margin-bottom:6px}
@@ -32,3 +37,13 @@ em{background:#fce8d7;padding:5px;border-radius:5px;max-width:24%}.tasks article
 #clock{position:absolute;top:12px;right:14px;background:#fff9edeb;color:#59392a;font:600 14px/1.5 ui-monospace,monospace;font-variant-numeric:tabular-nums;padding:4px 11px;border-radius:20px;pointer-events:none}
 #clock:empty{display:none}
 @media(max-width:620px){#clock{font-size:11px;top:6px;right:7px}}
+button.desk-label{border:0}
+button.desk-label:hover,button.desk-label:focus-visible{background:white;outline:2px solid #875a3b}
+#skin{background:#fffcf6;color:inherit;width:min(380px,94vw);padding:22px;border:1px solid #ddcdb8;border-radius:20px;overflow-wrap:anywhere}
+#skin::backdrop{background:#36231155}
+#skin label,#skin input{display:block;max-width:100%;margin-top:16px}
+#skin select,#skin button,#skin input::file-selector-button{background:#f2e7d7;color:#553b2b;border:0;border-radius:10px;padding:8px;cursor:pointer}
+#skin footer{display:flex;gap:6px;margin-top:18px}
+#skin-reset{margin-right:auto}
+#skin #skin-save{background:#336951;color:white}
+#skin button:disabled{opacity:.55}

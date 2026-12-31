@@ -1,7 +1,29 @@
+import {skinPicker,animateSkin} from './skins.js';
 import * as T from './vendor/three.module.min.js';
 
 export function stroke(phase,side){
   return -.139+.08*Math.sin(phase*1.8+side*Math.PI);
+}
+
+// Body-local coordinates. At full tilt the near rim meets the lower lip.
+export function sipPose(lift){
+  const tilt=-.24*lift;
+  const y=.91-.11*Math.cos(tilt)-.1*Math.sin(tilt);
+  const z=.33-.11*Math.sin(tilt)+.1*Math.cos(tilt);
+  return {x:-.21*(1-lift),y:.48+(y-.48)*lift,z:.55+(z-.55)*lift,tilt};
+}
+
+// Reserve positions independently of where the occupants are standing.
+export function assignSeats(previous, agents){
+  const names=new Set(agents.map(a=>a.name));
+  const seats=previous.map(name=>names.has(name)?name:null);
+  for(const name of names){
+    if(seats.includes(name))continue;
+    const vacancy=seats.indexOf(null);
+    if(vacancy<0)seats.push(name);
+    else seats[vacancy]=name;
+  }
+  return seats;
 }
 
 export function office(stage) {
@@ -41,13 +63,37 @@ export function office(stage) {
   const box=(...a)=>shape(cube,...a), sphere=(...a)=>shape(ball,...a), cyl=(...a)=>shape(drum,...a);
   const ink=0x343338,oak=0xb87341,cream=0xffe8bc,sage=0x59866c;
   const palette=[0xc96143,0x437771,0xcb8b2f,0x596884,0x885467,0x709448];
+  const skins=skinPicker(()=>{if(latest)update(latest)});
+  renderer.domElement.addEventListener('contextmenu',event=>{
+    const rect=renderer.domElement.getBoundingClientRect();
+    const ray=new T.Raycaster();
+    ray.setFromCamera({
+      x:2*(event.clientX-rect.left)/rect.width-1,
+      y:1-2*(event.clientY-rect.top)/rect.height
+    },camera);
+    const targets=[];
+    for(const person of people){
+      person.body.traverseVisible(obj=>{if(obj.isMesh)targets.push(obj)});
+      for(const leg of person.legs??[])leg.traverseVisible(obj=>{if(obj.isMesh)targets.push(obj)});
+    }
+    let obj=ray.intersectObjects(targets,false)[0]?.object;
+    while(obj){
+      const person=people.find(p=>p.body===obj||p.legs?.includes(obj));
+      if(person){
+        event.preventDefault();
+        skins.show(person.name);
+        return;
+      }
+      obj=obj.parent;
+    }
+  });
   const tags=[];
-  function tag(parent,text,x,y,z,color){
-    const el=document.createElement('span');
+  function tag(parent,text,x,y,z,color,element='button'){
+    const el=document.createElement(element);
     el.className='desk-label';
     el.textContent=text;
     el.title=text;
-    el.style.backgroundColor=color;
+    el.style.setProperty('--accent',color);
     stage.append(el);
     tags.push({el,anchor:group(parent,x,y,z)});
   }
@@ -59,7 +105,7 @@ export function office(stage) {
       anchor.getWorldPosition(point).project(camera);
       const width=el.offsetWidth,height=el.offsetHeight;
       const left=Math.round(Math.max(4,Math.min(w-width-4,(1+point.x)*w/2-width/2)));
-      const start=Math.round((1-point.y)*h/2-height/2);
+      const start=Math.round((1-point.y)*h/2-height/2)-(w<620 && el.dataset.activity?6:0);
       let top=start;
       for(let i=0;i<placed.length*2+1;i++){
         top=start+(i%2?1:-1)*Math.ceil(i/2)*(height+3);
@@ -176,13 +222,39 @@ export function office(stage) {
       box(leg,0x493326,0,-.78,.06,.25,.14,.38);
       return leg;
     });
-    const cup=group(person.hands[0],0,.095,.53);
-    mug(cup,0,0,0);
+    const cup=group(person.body,0,0,0);
+    const handleLeft=group(cup,0,0,0);
+    handleLeft.rotation.y=Math.PI;
+    mug(handleLeft,0,0,0);
     const bubble=group(g,0,2.42,.26);
     sphere(bubble,cream,0,0,0,.71,.34,.28);
     for(let j=-1;j<2;j++)sphere(bubble,ink,j*.14,0,.132,.066,.066,.066);
     bubble.visible=false;
     Object.assign(person,{standing:g,cup,bubble,side,index});
+  }
+
+  const shoulder=new T.Vector3(-.327,.59,.04);
+  const forearm=new T.Vector3(0,.021,.449);
+  const forearmAxis=forearm.clone().normalize(),up=new T.Vector3(0,1,0);
+  const reach=new T.Vector3(),bend=new T.Vector3(),wrist=new T.Vector3();
+  function drink(p,lift){
+    const pose=sipPose(lift);
+    p.cup.position.set(pose.x,pose.y,pose.z);
+    p.cup.rotation.x=pose.tilt;
+    // Solve the elbow from fixed shoulder and wrist positions. Bend down and out.
+    wrist.set(pose.x-.168,pose.y-.018,pose.z);
+    reach.subVectors(wrist,shoulder);
+    const span=reach.length(),upperLength=.34;
+    reach.normalize();
+    const along=(span*span+upperLength*upperLength-forearm.lengthSq())/(2*span);
+    bend.set(-.6,-1,0);
+    bend.addScaledVector(reach,-bend.dot(reach)).normalize();
+    const arm=p.hands[0];
+    arm.position.copy(shoulder).addScaledVector(reach,along)
+      .addScaledVector(bend,Math.sqrt(Math.max(0,upperLength*upperLength-along*along)));
+    arm.quaternion.setFromUnitVectors(forearmAxis,reach.subVectors(wrist,arm.position).normalize());
+    p.sleeve.position.lerpVectors(shoulder,arm.position,.5);
+    p.sleeve.quaternion.setFromUnitVectors(up,reach.subVectors(shoulder,arm.position).normalize());
   }
 
   let panel,trip;
@@ -203,15 +275,22 @@ export function office(stage) {
       box(leg,0x493326,0,-.78,.06,.25,.14,.38);
       return leg;
     });
+    if(person.skin?.part==='body')for(const leg of legs)leg.visible=false;
     const card=box(room,0xf7c253,0,0,0,.82,.345,.033);
     card.visible=false;
     const targetZ=back+.97;
-    if(person.cup)person.cup.visible=false;
+    if(person.cup){
+      person.cup.visible=false;
+      person.hands[0].position.set(-.336,.32,.158);
+      person.hands[0].rotation.set(0,.32,0);
+      person.sleeve.position.set(-.327,.446,.09);
+      person.sleeve.rotation.set(-.44,0,0);
+    }
     let picked=false,placed=false;
     function finish(){
       parent.add(body);body.position.copy(original);
-      if(person.standing){person.standing.visible=true;person.cup.visible=true;}
-      else person.seated.forEach(o=>o.visible=true);
+      if(person.standing){person.standing.visible=true;person.cup.visible=person.skin?.part!=='body';}
+      else person.seated.forEach(o=>o.visible=person.skin?.part!=='body');
       room.remove(walker,card,trip.note);label.anchor.position.copy(labelStart);
       delete stage.dataset.moving;
       panel.draw();trip=null;dirty=true;
@@ -254,7 +333,7 @@ export function office(stage) {
       box(d,0x663f2c,side*.83,.4,.19,.09,.8,.82);
       box(d,ink,side*.83,.06,.19,.15,.09,.94);
     }
-    const typing=a.status==='Working';
+    const typing=!spot&&a?.status==='Working';
     box(d,ink,0,1.04,.47,.07,.35,.08);
     box(d,ink,0,.89,.47,.44,.05,.22);
     box(d,0x3f4547,0,1.38,.49,1.07,.69,.085);
@@ -268,6 +347,7 @@ export function office(stage) {
     box(chair,ink,0,.1,0,.71,.075,.09);box(chair,ink,0,.1,0,.09,.075,.71);
     box(chair,0x485453,0,.57,0,.76,.14,.71);
     box(chair,0x485453,0,.96,-.36,.74,.85,.13);
+    if(!a)return;
     const shirt=palette[i%palette.length],skin=[0xbd7953,0xf2bc8a,0xe8a677,0x92573e][i%4];
     const hair=[0x3a2521,0x8a4c26,0x281e25,0x422c2a][i%4];
     const body=group(chair,0,.64,0);
@@ -277,23 +357,25 @@ export function office(stage) {
     sphere(head,hair,0,.17,-.045,.76,.52,.74);
     sphere(head,hair,0,.03,-.17,.735,.64,.48);
     if(i%2)sphere(head,hair,0,.39,-.21,.36,.34,.38);
-    const hands=[], seated=[];
+    sphere(head,0x793f35,0,-.12,.32,.094,.023,.02);
+    const hands=[], seated=[],sleeves=[];
     for(const side of [-1,1]){
       sphere(head,ink,.137*side,.0,.313,.051,.072,.044);
       sphere(head,skin,.323*side,-.04,0,.12,.17,.12);
       seated.push(box(body,ink,.187*side,.02,.28,.26,.24,.63));
       seated.push(box(body,ink,.187*side,-.2,.51,.21,.6,.22));
-      sphere(body,shirt,side*.327,.446,.09,.275,.48,.29).rotation.x=-.44;
+      const sleeve=sphere(body,shirt,side*.327,.446,.09,.275,.48,.29);
+      sleeve.rotation.x=-.44;
+      sleeves.push(sleeve);
       const arm=group(body,side*.336,.32,.158);
       sphere(arm,shirt,0,.02,.18,.218,.204,.5);
       sphere(arm,skin,0,.021,.449,.186,.16,.206);
       arm.rotation.y=-side*.32;
       hands.push(arm);
     }
-    const person={body,head,hands,seated,typing,phase:2.1*i,name:a.name,chatting:a.chatting};
+    const person={body,head,hands,seated,sleeve:sleeves[0],typing,phase:2.1*i,name:a.name,chatting:a.chatting};
     people.push(person);
     if(spot){
-      room.remove(d);
       coffee(person,...spot);
       tag(room,a.name,spot[0],2.96,spot[1],a.chatting?'#305966':'#78513c');
       person.label=tags.at(-1);
@@ -312,9 +394,9 @@ export function office(stage) {
       box(m,0x242b2c,-.12,.24+.35*i,.49,.59,.08,.04);
       sphere(m,d.busy?0x9fe681:0xf5c777,.365,.24+.35*i,.49,.09,.09,.06);
     }
-    tag(room,(d.host||d.name)+' · '+d.kind.toUpperCase(),x,1.89,z,d.busy?'#8a502a':'#444948');
+    tag(room,(d.host||d.name)+' · '+d.kind.toUpperCase(),x,1.89,z,d.busy?'#8a502a':'#444948','span');
   }
-  let width=10,depth=7,latest,wide;
+  let width=10,depth=7,latest,wide,seats=[null,null,null];
   const landscape=()=>stage.clientWidth/stage.clientHeight>1.8;
   function update(data){
     const previous=latest;
@@ -329,11 +411,13 @@ export function office(stage) {
     }
     room=group(scene,0,0,0);people=[];
     const guests=data.agents.filter(a=>a.chatting||a.status==='Idle'||a.status==='Quiet'||a.status==='Blocked');
-    const workers=data.agents.filter(a=>!guests.includes(a));
-    const cols=Math.max(2,Math.ceil(Math.sqrt(workers.length*(wide?2.45:1))));
-    const rows=Math.max(1,Math.ceil(workers.length/cols),Math.ceil(guests.length/2));
+    seats=assignSeats(seats,data.agents);
+    const occupants=new Map(data.agents.map(a=>[a.name,a]));
+    stage.dataset.desks=String(seats.length);
+    const cols=Math.max(2,Math.ceil(Math.sqrt(seats.length*(wide?2.45:1))));
+    const rows=Math.max(1,Math.ceil(seats.length/cols));
     width=Math.max(wide?15.6:11,cols*3.3+4.3);
-    depth=Math.max(rows*2.85+3.6,Math.ceil(data.devices.length/2)*1.45+2.35);
+    depth=Math.max(rows*2.85+3.6,Math.ceil(seats.length/2)*2.12+2.02,Math.ceil(data.devices.length/2)*1.45+2.35);
     const back=-depth/2,left=-width/2;
     box(room,0xa7724b,0,-.18,0,width+.14,.3,depth+.14);
     for(let j=0;j<Math.ceil(depth/.48);j++){
@@ -374,19 +458,17 @@ export function office(stage) {
     box(room,0xe6bc86,0,.024,.78,width-1.88,.013,depth-2.59);
     box(room,0xc6734d,0,.034,.78,width-2.04,.01,depth-2.75);
     data.devices.forEach((v,i)=>rack(width/2-1.1-(i%2)*1.78,back+1.78+Math.floor(i/2)*1.45,v));
-    data.agents.forEach((a,i)=>{
+    seats.forEach((name,i)=>{
+      const a=occupants.get(name);
       const n=guests.indexOf(a);
-      if(n>=0){
-        const side=n%2?-1:1;
-        const x=left+2.13+(guests.length===1?0:-side*.98);
-        desk(0,0,a,i,[x,back+2.93+Math.floor(n/2)*2.12,side,n]);
-      }else{
-        const j=workers.indexOf(a);
-        const row=Math.floor(j/cols),count=Math.min(cols,workers.length-row*cols);
-        const x=1.22+(j%cols-(count-1)/2)*Math.min(3.63,(width-4.1)/count);
-        desk(x,back+4.28+row*2.85,a,i);
-      }
+      const row=Math.floor(i/cols),count=Math.min(cols,seats.length-row*cols);
+      const x=1.48+(i%cols-(count-1)/2)*Math.min(3.35,(width-4.45)/count);
+      const side=n%2?-1:1;
+      const spot=n<0?null:[left+2.02+(guests.length===1?0:-side*.88),
+        back+2.93+Math.floor(n/2)*2.12,side,n];
+      desk(x,back+4.28+row*2.85,a,i,spot);
     });
+    skins.sync(people);
     if(previous && previous!==data && active && !paused){
       for(const card of data.cards){
         const old=previous.cards.find(c=>c.id===card.id);
@@ -409,9 +491,10 @@ export function office(stage) {
   }).observe(stage);
   function frame(t){
     requestAnimationFrame(frame);
-    const anim=!paused&&active&&people.some(p=>p.typing||p.standing);
+    const anim=!paused&&active&&people.some(p=>p.typing||p.standing||p.skin?.clips.size);
     if(document.hidden||(!dirty&&!anim&&!clockDirty&&!trip)||t-last<1000/24)return;
-    if(!paused&&active)motionTime+=Math.min(100,t-last);
+    const elapsed=!paused&&active?Math.min(100,t-last):0;
+    motionTime+=elapsed;
     last=t;clockDirty=false;
     trip?.step(t);
     if(dirty){
@@ -427,18 +510,28 @@ export function office(stage) {
       positionTags(w,h);
     }
     for(const p of people){
+      if(p.skin){
+        const state=p===trip?.person?'walk':p.standing?(p.chatting?'talk':'coffee'):p.typing?'typing':'idle';
+        animateSkin(p,state,elapsed/1000);
+        if(p.skin.part==='body'){
+          if(p.bubble){
+            p.bubble.visible=active&&state==='talk'&&(Math.floor(motionTime/1700)+p.index)%2===0;
+            p.bubble.rotation.y=-p.standing.rotation.y;
+          }
+          continue;
+        }
+      }
       if(p===trip?.person)continue;
       const phase=motionTime*.009+p.phase;
       if(p.standing){
         const talking=active&&p.chatting;
-        const speaking=talking&&(Math.floor(motionTime/1700)+p.index)%2===0;
+        const sip=Math.max(0,Math.sin(phase*.14))**4;
+        const speaking=talking&&sip<.3&&(Math.floor(motionTime/1700)+p.index)%2===0;
         p.bubble.visible=speaking;
         p.bubble.rotation.y=-p.standing.rotation.y;
-        p.head.rotation.y=.12*Math.sin(phase*.21);
-        p.head.rotation.x=(speaking?.11:.052)*Math.sin(phase*.69);
-        const sip=Math.max(0,Math.sin(phase*.14))**5;
-        p.hands[0].rotation.x=-.24-sip*.95;
-        p.cup.rotation.x=.24+sip*.58;
+        p.head.rotation.y=.12*Math.sin(phase*.21)*(1-sip);
+        p.head.rotation.x=(speaking?.11:.052)*Math.sin(phase*.69)*(1-sip);
+        drink(p,sip);
         p.hands[1].rotation.x=speaking?.35+.32*Math.sin(phase):1;
         continue;
       }

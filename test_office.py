@@ -1,11 +1,56 @@
 """Run directly with Playwright installed. Uses a throwaway board and no model calls."""
 
+import json
 import os
+import struct
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack
+
+
+def triangle():
+    vertices = struct.pack("<9f", -1, 0, 0, 1, 0, 0, 0, 2, 0)
+    meta = json.dumps({
+        "asset": {"version": "2.0"},
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "buffers": [{"byteLength": len(vertices)}],
+        "bufferViews": [{"buffer": 0, "byteLength": len(vertices)}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3,
+                       "type": "VEC3", "min": [-1, 0, 0], "max": [1, 2, 0]}],
+    }).encode()
+    meta += b" " * (-len(meta) % 4)
+    header = struct.pack("<4sIIII", b"glTF", 2, 28 + len(meta) + len(vertices), len(meta), 0x4E4F534A)
+    return header + meta + struct.pack("<II", len(vertices), 0x004E4942) + vertices
+
+
+def check_skins(page):
+    oak = page.locator("button.desk-label", has_text="Oak")
+    box = oak.bounding_box()
+    page.mouse.click(box["x"] + box["width"]/2, box["y"] + 43, button="right")
+    page.wait_for_selector("#skin[open]", timeout=3000)
+    assert page.inner_text("#skin-agent") == "Oak"
+    model = {"name": "sample.glb", "mimeType": "model/gltf-binary", "buffer": triangle()}
+    page.set_input_files("#skin-file", model)
+    page.click("#skin-save")
+    page.wait_for_selector('[data-skin="body"]', timeout=5000)
+    assert oak.get_attribute("data-skin") == "body"
+    assert page.locator("[data-skin]").count() == 1
+    oak.click()
+    page.set_input_files("#skin-file", dict(model, buffer=b"bad"))
+    page.click("#skin-save")
+    page.wait_for_selector("#skin-status:has-text('binary')", timeout=3000)
+    assert oak.get_attribute("data-skin") == "body"
+    page.select_option("#skin-part", "head")
+    page.set_input_files("#skin-file", model)
+    page.click("#skin-save")
+    page.wait_for_selector('[data-skin="head"]', timeout=5000)
+    page.reload()
+    page.wait_for_selector('[data-skin="head"]', timeout=10000)
+    assert oak.get_attribute("data-skin") == "head"
 
 
 def main():
@@ -61,11 +106,35 @@ def main():
           return min;
         }""")
         assert 0 < clearance < 0.02, clearance
+        peak, rim_y, rim_z, vacant, reused = page.evaluate("""async ()=>{
+          const {sipPose,assignSeats}=await import('/office.js');
+          let peak=-Infinity;
+          for(let i=0;i<=100;i++){
+            const p=sipPose(i/100);
+            peak=Math.max(peak,p.y+.11*Math.cos(p.tilt)-.1*Math.sin(p.tilt));
+          }
+          const p=sipPose(1);
+          const initial=assignSeats([], [{name:'Oak'},{name:'Ash'}]);
+          const vacant=assignSeats(initial,[{name:'Ash',chatting:true}]);
+          return [peak,p.y+.11*Math.cos(p.tilt)+.1*Math.sin(p.tilt),
+                  p.z+.11*Math.sin(p.tilt)-.1*Math.cos(p.tilt),vacant,
+                  assignSeats(vacant,[{name:'Ash'},{name:'Elm'}])];
+        }""")
+        assert peak < 1.03 - .036
+        assert abs(rim_y - .91) < 1e-6 and abs(rim_z - .33) < 1e-6
+        assert vacant == [None, "Ash"] and reused == ["Elm", "Ash"]
+        stage = page.locator("#stage")
+        desks = stage.get_attribute("data-desks")
+        assert int(desks) >= 2
+        assert stage.locator("[data-activity]").first.bounding_box()["height"] <= 19
+        check_skins(page)
         chat.post("Ash", "private message sample", "Oak")
         chat.post("Oak", "reply", "Ash")
         page.wait_for_function(
             """()=>document.querySelectorAll('[data-activity="talking"]').length===2"""
         )
+        assert stage.get_attribute("data-desks") == desks
+        assert page.locator('[data-skin="head"][data-activity="talking"]').count() == 1
         assert "private message sample" not in page.content()
         swarm.task_update("Oak", w, "blocked", "waiting")
         page.wait_for_selector(f'#stage[data-moving="{t}"]', timeout=8000)
@@ -74,9 +143,12 @@ def main():
         page.set_viewport_size({"width": 390, "height": 864})
         page.wait_for_timeout(500)
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
+        page.locator('[data-skin="head"]').click(timeout=4000)
+        page.click("#skin-reset")
+        page.wait_for_selector("[data-skin]", state="detached", timeout=3000)
         assert not errors, errors
         print(
-            "PASS clock, conversation, card transfer, mobile layout and palm clearance",
+            "PASS skins, seats, coffee, clock, conversation, card transfer, mobile layout and palm clearance",
             clearance,
         )
 
