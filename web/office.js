@@ -44,22 +44,84 @@ export function pairGuests(guests){
 export function floorPlan(desks,tables,devices,wide){
   const cols=wide?Math.min(desks,desks>8?5:4):3;
   const rows=Math.ceil(desks/cols);
-  const rowPitch=desks>6?3.2:2.7;
+  const rowPitch=3.85;
   const tableCols=Math.min(tables,wide?3:2);
   const tableRows=Math.ceil(tables/tableCols);
   const rackCols=Math.min(2,devices);
-  const reserved=rackCols*1.65;
-  const width=Math.max(wide?14.4:11.5,cols*3.1+(wide?3.1:2.2),tableCols*5.55+reserved+1);
-  const extraDepth=Math.max((tableRows-1)*3.65,Math.max(0,Math.ceil(devices/2)-1)*1.8);
-  const depth=6.98+rows*rowPitch+extraDepth;
-  const lounge=-depth/2+4.64+rows*rowPitch;
+  const reserved=rackCols*1.95;
+  const tablePitch=6.6;
+  const width=Math.max(wide?15.6:13,cols*4+2.7,tableCols*tablePitch+reserved+1.6);
+  const extraDepth=Math.max((tableRows-1)*4.15,Math.max(0,Math.ceil(devices/2)-1)*2.1);
+  const depth=7.8+rows*rowPitch+extraDepth;
+  const lounge=-depth/2+5.25+rows*rowPitch;
   const centers=Array.from({length:tables},(_,i)=>{
     const row=Math.floor(i/tableCols);
     const count=Math.min(tableCols,tables-row*tableCols);
-    const x=(tables===1&&devices<=1 ? .65 : reserved/2)+(i%tableCols-(count-1)/2)*5.55;
-    return {x,z:lounge+row*3.65};
+    const x=(tables===1&&devices<=1 ? .65 : reserved/2)+(i%tableCols-(count-1)/2)*tablePitch;
+    return {x,z:lounge+row*4.15};
   });
-  return {cols,rows,rowPitch,width,depth,centers,lounge};
+  const racks=Array.from({length:devices},(_,i)=>({
+    x:-width/2+(tables===1?2.16:1.48)+(i%2)*1.95,z:lounge+Math.floor(i/2)*2.1
+  }));
+  const stations=Array.from({length:desks},(_,i)=>{
+    const row=Math.floor(i/cols),count=Math.min(cols,desks-row*cols);
+    return {x:(i%cols-(count-1)/2)*Math.min(4.35,(width-2.7)/cols),z:-depth/2+4.57+row*rowPitch};
+  });
+  return {cols,rows,rowPitch,width,depth,centers,racks,stations,lounge};
+}
+
+// Walk down the nearest aisle in each row. The last row can be shorter
+// and offset, so one straight line to the board can run through furniture.
+export function officeRoute(plan,seat,fromLounge,cardX){
+  const route=[];
+  function add(x,z){
+    const last=route.at(-1);
+    const length=last?Math.hypot(x-last.x,z-last.z):0;
+    if(last&&length<.001)return;
+    route.push({x,z,length:(last?.length??0)+length});
+  }
+  let x=seat.x;
+  function aisle(items,z,offset){
+    const row=items.filter(item=>item.z===z);
+    const gaps=row.flatMap(item=>[item.x-offset,item.x+offset]);
+    const options=gaps.filter(v=>Math.abs(v)<plan.width/2-.75&&
+      !plan.racks.some(r=>Math.abs(r.z-z)<2.5&&Math.abs(v-r.x)<1.46));
+    const distance=v=>Math.abs(v-x)+.2*Math.abs(v-cardX);
+    return options.sort((a,b)=>distance(a)-distance(b))[0];
+  }
+  if(fromLounge){
+    // Exit through the open front of the armchair, then round the table.
+    add(x,seat.z+1.56);
+    for(const z of [...new Set(plan.centers.map(c=>c.z))].reverse()){
+      if(z>seat.z)continue;
+      x=aisle(plan.centers,z,3.3);
+      add(x,route.at(-1).z);
+      add(x,z-2.03);
+    }
+  }else{
+    // Step sideways out of the pulled-back chair before turning.
+    add(x+(x>0?-1:1)*1.03,seat.z-1.11);
+    add(route[0].x,seat.z-2.06);
+    x=route[0].x;
+  }
+  for(const z of [...new Set(plan.stations.map(d=>d.z))].reverse()){
+    if(z>=seat.z)continue;
+    x=aisle(plan.stations,z,2.01);
+    add(x,route.at(-1).z);
+    add(x,z-2.06);
+  }
+  add(cardX,route.at(-1).z);
+  add(cardX,-plan.depth/2+1.04);
+  return route;
+}
+
+function alongRoute(route,fraction,reverse){
+  const distance=route.at(-1).length*fraction;
+  let i=1;
+  while(i<route.length-1&&route[i].length<distance)i++;
+  const a=route[i-1],b=route[i],u=(distance-a.length)/(b.length-a.length);
+  return {x:a.x+(b.x-a.x)*u,z:a.z+(b.z-a.z)*u,
+    yaw:Math.atan2(b.x-a.x,b.z-a.z)+(reverse?Math.PI:0)};
 }
 
 const perLane=5;
@@ -302,11 +364,11 @@ export function office(stage,choose) {
     box(c,0x8ac9a5,0,1.89,.412,.33,.13,.025);
     cyl(c,0x56372c,0,2.165,-.035,.52,.28,.52);
     cyl(c,ink,0,2.31,-.035,.56,.05,.56);
-    mug(c,.87,1.19,.08);mug(c,-.87,1.19,.08);
+    mug(c,-.87,1.19,.08);
   }
   function board(data,back){
     const base=group(room,0,2.55,back+.12);
-    const span=wide?7.62:6.4;
+    const span=wide?8.14:6.4;
     box(base,0x794622,0,0,0,span+.2,3.39,.12);
     for(const side of [-1,1])kit.lamp(room,side*span*.26,4.55,back+.49);
     const canvas=document.createElement('canvas');
@@ -406,11 +468,16 @@ export function office(stage,choose) {
   }
 
   let panel,trip;
-  function startTrip(person,from,to,id,back){
+  function startTrip(person,from,to,id,back,plan){
     const body=person.body, parent=body.parent;
     stage.dataset.moving=String(id);
+    const seat=person.standing?.position??person.station.position;
     const origin=body.getWorldPosition(new T.Vector3());
-    const walker=group(room,origin.x,0,origin.z);
+    const seatYaw=(person.standing??person.station).rotation.y;
+    const outbound=officeRoute(plan,seat,!!person.standing,from.x);
+    const inbound=officeRoute(plan,seat,!!person.standing,to.x);
+    const walk=Math.max(1.65,Math.min(3.8,Math.max(outbound.at(-1).length,inbound.at(-1).length)/5));
+    const walker=group(room,outbound[0].x,0,outbound[0].z);
     const original=body.position.clone(),originalTilt=body.rotation.x;
     const label=person.label;
     const labelStart=label.anchor.position.clone();
@@ -426,7 +493,7 @@ export function office(stage,choose) {
     if(person.skin?.part==='body')for(const leg of legs)leg.visible=false;
     const card=box(room,0xf7c253,0,0,0,.82,.345,.033);
     card.visible=false;
-    const targetZ=back+.97;
+    const targetZ=outbound.at(-1).z;
     if(person.cup){
       person.cup.visible=false;
       person.hands[0].position.set(-.336,.32,.158);
@@ -445,30 +512,37 @@ export function office(stage,choose) {
     }
     const start=performance.now();
     trip={person,finish,step(t){
-      const seconds=(t-start)/1000;
-      if(seconds>=5.2||paused||!active){finish();return}
-      const u=Math.min(1,seconds/1.65),v=Math.min(1,Math.max(0,(seconds-1.85)/1.4));
-      const w=Math.min(1,Math.max(0,(seconds-3.55)/1.65));
+      const rise=.36;
+      const elapsed=(t-start)/1000;
+      const total=2*(walk+rise)+1.9;
+      if(elapsed>=total||paused||!active){finish();return}
+      const seconds=Math.max(0,Math.min(elapsed-rise,total-2*rise));
+      const atWall=seconds-walk;
       const smooth=n=>n*n*(3-2*n);
       const mix=(a,b,f)=>a+(b-a)*smooth(f);
+      const v=Math.min(1,Math.max(0,(atWall-.2)/1.4));
       const destX=mix(from.x,to.x,v);
-      const going=seconds<1.65,returning=seconds>3.55;
-      const x=mix(mix(origin.x,destX,u),origin.x,w);
-      const z=mix(mix(origin.z,targetZ,u),origin.z,w);
+      const going=atWall<0,returning=atWall>1.9;
+      const {x,z,yaw}=going?alongRoute(outbound,seconds/walk,false):
+        returning?alongRoute(inbound,1-(atWall-1.9)/walk,true):{x:destX,z:targetZ,yaw:Math.PI};
       const stride=Math.sin(seconds*13);
-      walker.position.set(x,.04*Math.abs(stride),z);
-      walker.rotation.y=going?Math.atan2(from.x-origin.x,targetZ-origin.z):
-        returning?Math.atan2(origin.x-to.x,origin.z-targetZ):Math.PI;
+      const stepOut=Math.min(1,elapsed/rise,(total-elapsed)/rise);
+      walker.position.set(mix(origin.x,x,stepOut),.04*Math.abs(stride),mix(origin.z,z,stepOut));
+      const turn=Math.atan2(Math.sin(yaw-seatYaw),Math.cos(yaw-seatYaw));
+      walker.rotation.y=seatYaw+turn*smooth(stepOut);
+      const seated=stepOut<.54;
+      person.seated.forEach(o=>o.visible=seated&&person.skin?.part!=='body');
+      legs.forEach(o=>o.visible=!seated&&person.skin?.part!=='body');
       legs.forEach((leg,j)=>leg.rotation.x=(j?1:-1)*stride*(going||returning?.46:.12));
       body.rotation.x=.025;
       person.head.rotation.set(-.12,0,0);
-      const reach=Math.min(1,Math.max(0,(seconds-1.25)*2.5),Math.max(0,(3.9-seconds)*2.5));
+      const reach=Math.min(1,Math.max(0,(atWall+.4)*2.5),Math.max(0,(2.25-atWall)*2.5));
       person.hands.forEach((arm,j)=>arm.rotation.x=1.18-reach*(j?1.6:.56));
-      if(seconds>=1.8&&!picked){trip.note.visible=false;picked=true}
-      if(seconds>=3.33&&!placed){panel.draw();placed=true}
+      if(atWall>=.15&&!picked){trip.note.visible=false;picked=true}
+      if(atWall>=1.68&&!placed){panel.draw();placed=true}
       card.visible=picked&&!placed;
       card.position.set(destX,mix(from.y,to.y,v),back+.34+.16*Math.sin(v*Math.PI));
-      label.anchor.position.set(x,2.77,z);
+      label.anchor.position.set(walker.position.x,2.95,walker.position.z);
       dirty=true;
     }};
   }
@@ -498,9 +572,9 @@ export function office(stage,choose) {
     if(typing)for(let k=0;k<5;k++)box(d,k%2?0x8dd6ac:0xf9cb72,-.16+k%3*.065,1.58-k*.094,.418,.48-k*.042,.035,.01);
     box(d,0xbfc4b7,0,.893,.01,.68,.045,.24);
     for(let j=0;j<3;j++)box(d,0x666569,0,.919,-.06+j*.068,.61,.009,.025);
-    mug(d,.77,.98,.36);
+    mug(d,.78,.976,.39);
     shadow(d,.78,.87,.36,.51,.5);
-    kit.plant(d,-.77,.87,.42,.3,cream);
+    kit.plant(d,-.77,.87,.48,.27,cream);
     const chair=group(d,0,0,-.65);
     cyl(chair,ink,0,.28,0,.105,.52,.105);
     box(chair,ink,0,.1,0,.71,.075,.09);box(chair,ink,0,.1,0,.09,.075,.71);
@@ -592,6 +666,9 @@ export function office(stage,choose) {
     label.dataset.type='device';
     label.dataset.key=d.name;
   }
+  const zoom=document.querySelector('#zoom');
+  zoom.oninput=()=>{dirty=true};
+  document.querySelector('#fit').onclick=()=>{zoom.value=100;dirty=true};
   let windows,width=10,depth=7,latest,wide,lounges=1,seats=[null,null,null];
   const landscape=()=>stage.clientWidth/stage.clientHeight>1.22;
   function update(data){
@@ -615,7 +692,7 @@ export function office(stage,choose) {
     lounges=Math.max(lounges,Math.ceil(guests.length/2));
     const plan=floorPlan(seats.length,lounges,data.devices.length,wide);
     ({width,depth}=plan);
-    const {cols,centers,lounge}=plan;
+    const {centers,stations,racks}=plan;
     const extent=Math.max(10,Math.hypot(width,depth)/2+1);
     Object.assign(light.shadow.camera,{left:-extent,right:extent,bottom:-extent,top:extent});
     light.shadow.camera.updateProjectionMatrix();
@@ -630,7 +707,7 @@ export function office(stage,choose) {
     // Warm pools of light on plaster and the wall under the bookcase.
     for(const side of [-1,1])kit.decal(room,kit.glow,side*2,4.23,back+.09,2.4,1.85,true);
     kit.decal(room,kit.glow,left+2.35,2.61,back+.093,2.88,3.54,true);
-    const shelf=wide?2.14:1.67;
+    const shelf=wide?2.3:2.05;
     box(room,oak,left+shelf,2.79,back+.38,1.62,.12,.58);
     plant(left+shelf-.35,back+.42,.76,2.85);
     for(let i=0;i<4;i++)box(room,[sage,cream,ink,oak][i],left+shelf+.14+i*.155,3.17,back+.42,.14,.64,.31);
@@ -639,9 +716,9 @@ export function office(stage,choose) {
     kit.decal(room,kit.glow,left+shelf+.43,1.94,back+1.07,1.48,1.54,true);
     espresso(left+shelf-.51,back+.85);
 
-    plant(left+.84,back+5.68,1.36);
-    plant(left+1.84,back+6.6,.69);
-    plant(width/2-.87,back+5.32,1.22);
+    plant(left+.66,back+5.84,.87);
+    plant(left+.72,back+6.96,.68);
+    plant(width/2-.66,back+5.9,.92);
     const front=depth/2;
     for(let i=0;i<Math.floor(width/.53);i++){
       box(room,oak,left+.3+i*.53,.32,front,.086,.74,.1);
@@ -649,7 +726,7 @@ export function office(stage,choose) {
     bevel(room,oak,0,.73,front,width,.14,.23);
     for(const side of [-1,1]){
       box(room,oak,side*(width/2-.08),.86,front,.19,1.75,.22);
-      plant(side*(width/2-.66),front-.55,1.29);
+      plant(side*(width/2-.79),front-.6,1.12);
     }
     panel=board(data,back);
     const book=width/2-(wide?1.04:.96);
@@ -666,9 +743,9 @@ export function office(stage,choose) {
       }
       plant(book,back+.34,.76,3);
     }
-    if(wide)plant(left+.52,back+.74,1.2);
-    plant(width/2-1.42,depth/2-.52,.81);
-    wallClock(wide?book-1.46:4.34,back);
+    if(wide)plant(left+.91,back+1.97,.75);
+    plant(width/2-1.87,depth/2-.51,.72);
+    wallClock(wide?book-1.83:4.52,back);
     for(const {x,z} of centers){
       cyl(room,0xc9945f,x,.025,z,5.44,.04,3.61);
       cyl(room,kit.weave,x,.051,z,5.3,.02,3.49);
@@ -688,13 +765,12 @@ export function office(stage,choose) {
         for(const arm of [-1,1])soft(seat,0xce7046,arm*.53,.71,0,.35,.54,1.14);
       }
     }
-    data.devices.forEach((v,i)=>rack(left+1.38+(i%2)*1.57,lounge+Math.floor(i/2)*1.8,v));
+    data.devices.forEach((v,i)=>rack(racks[i].x,racks[i].z,v));
     seats.forEach((name,i)=>{
       const a=occupants.get(name);
       const visiting=guests.includes(a);
-      const row=Math.floor(i/cols),count=Math.min(cols,seats.length-row*cols);
-      const x=.35+(i%cols-(count-1)/2)*Math.min(4.05,(width-1.6)/cols);
-      const station=desk(x,back+4.22+row*plan.rowPitch,a,visiting);
+      const {x,z}=stations[i];
+      const station=desk(x,z,a,visiting);
       if(a&&!visiting)occupant(a,i,null,station);
     });
     guests.forEach((a,n)=>{
@@ -722,7 +798,7 @@ export function office(stage,choose) {
           panel.draw(card.id);
           const origin=before.get(card.id);
           const note=box(room,0xf7c253,origin.x,origin.y,back+.24,.82,.345,.033);
-          startTrip(actor,origin,panel.slots.get(card.id),card.id,back);
+          startTrip(actor,origin,panel.slots.get(card.id),card.id,back,plan);
           trip.note=note;
           break;
         }
@@ -751,12 +827,13 @@ export function office(stage,choose) {
       if(renderer.domElement.clientWidth!==w||renderer.domElement.clientHeight!==h||renderer.getSize(new T.Vector2()).x!==w||renderer.getSize(new T.Vector2()).y!==h)renderer.setSize(w,h,false);
       const crowded=seats.length>6||lounges>2;
       const distance=Math.max(21,depth*2.2);
-      const yawAngle=angle*(crowded ? .57 : 1);
-      const targetY=1.41;
-      camera.position.set(distance*Math.sin(yawAngle),targetY+distance*(crowded ? .82 : .515),distance*Math.cos(yawAngle));
+      const yawAngle=angle*(crowded ? .55 : .86);
+      const targetY=crowded?1.2:1.62;
+      camera.position.set(distance*Math.sin(yawAngle),targetY+distance*(crowded ? .77 : .49),distance*Math.cos(yawAngle));
       camera.lookAt(0,targetY,0);
-      const span=crowded?Math.max((width*1.14+depth*.14)/aspect,depth*.68+width*.1+3.5)
-        :Math.max((width+.5)/aspect,depth*.44+width*.11+3.55);
+      const framing=crowded?Math.max((width*1.04+depth*.08)/aspect,depth*.61+width*.075+3.65)
+        :Math.max((width+.6)/aspect,depth*.4+width*.09+3.79);
+      const span=framing*100/Number(zoom.value);
       camera.far=Math.max(130,distance*2);
       camera.aspect=aspect;
       camera.fov=T.MathUtils.radToDeg(2*Math.atan(span/(2*camera.position.length())));

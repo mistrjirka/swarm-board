@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cardPages, floorPlan, pairGuests} from './web/office.js';
+import {cardPages, floorPlan, pairGuests, officeRoute} from './web/office.js';
 
 test('ten desks and five lounge tables fit in separate groups', () => {
   for(const wide of [true,false]){
@@ -41,4 +41,36 @@ test('long columns page independently and clamp when work moves', () => {
   assert.deepEqual(seen,Array.from({length:11},(_,id)=>id));
   assert.equal(cardPages(cards.slice(0,10),2).index,1);
   assert.equal(cardPages([],1).index,0);
+});
+
+test('paths to the Kanban wall clear the furniture in each row', () => {
+  for(const wide of [true,false]){
+    for(const desks of [3,7,10]){
+      const plan=floorPlan(desks,5,4,wide);
+      const starts=plan.centers.flatMap(c=>[-1,1].map(s=>({x:c.x+s*1.59,z:c.z})));
+      // Clearance envelopes include the walking agent's shoulders.
+      const obstacles=[
+        [plan.centers,2.95,1.43,0],
+        [plan.stations,1.67,1.08,.22],
+        [plan.stations,1.02,1.05,-.8],
+        [plan.racks,1.27,1.03,0]
+      ];
+      for(const seat of [...plan.stations,...starts]){
+        const route=officeRoute(plan,seat,starts.includes(seat),-2.6);
+        assert.equal(route.at(-1).x,-2.6);
+        assert.ok(Number.isFinite(route.at(-1).length));
+        for(let i=1;i<route.length;i++){
+          const a=route[i-1],b=route[i];
+          assert.ok(a.x===b.x||a.z===b.z);
+          for(const [items,rx,rz,offset] of obstacles){
+            for(const o of items){
+              const nearX=Math.max(Math.min(a.x,b.x),Math.min(o.x,Math.max(a.x,b.x)));
+              const nearZ=Math.max(Math.min(a.z,b.z),Math.min(o.z+offset,Math.max(a.z,b.z)));
+              assert.ok(Math.abs(nearX-o.x)>=rx||Math.abs(nearZ-o.z-offset)>=rz);
+            }
+          }
+        }
+      }
+    }
+  }
 });

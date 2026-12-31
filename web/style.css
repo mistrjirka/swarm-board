@@ -33,7 +33,7 @@ h2{font-size:19px;letter-spacing:-.45px}
 h3{font-size:15px;margin-top:18px}
 p,small,time{color:#796450;font-size:12px}
 .view{grid-column:span 9;position:relative;background:linear-gradient(#d3b694,#f0d7b6);overflow:hidden;padding:0}
-.view,#detail{height:clamp(490px,44vw,750px)}
+.view,#detail{height:clamp(490px,46.4vw,790px)}
 #detail{grid-column:span 3;overflow:auto;scrollbar-width:thin}
 #detail h2{flex-wrap:wrap;font-size:22px}
 #detail h3:not(:first-of-type){border-top:1px solid var(--line);padding-top:15px}
@@ -114,3 +114,4 @@ canvas{display:block;width:100%;height:100%}
 #pager button:disabled{opacity:.35;cursor:default}
 #pager button:enabled:hover{background:#ffdfab}
 .compact .desk-label[data-activity]{max-width:min(14ch,18%)}
+#zoom{width:clamp(54px,8vw,116px);padding:0;accent-color:var(--rust);cursor:pointer}

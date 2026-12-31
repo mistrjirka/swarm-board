@@ -2,9 +2,9 @@
 
 Swarm Board gives coding agents a shared task list, inbox and booking calendar. For example, one agent can benchmark a model on a remote NPU while another checks the results and a third prepares the next run. Each agent can see who holds the NPU and read the original request behind a subtask.
 
-[![Sample board with two agents in the lounge, eight working at desks, a Kanban wall and a booked NPU](docs/studio.png)](docs/studio.png)
+[![Sample board with two agents in the lounge, three working at desks, a Kanban wall and a booked NPU](docs/studio.png)](docs/studio.png)
 
-*Ten agents in Firefox with sample tasks. Click the screenshot for a larger view.*
+*Five agents in Firefox with sample tasks. Click the screenshot for a larger view.*
 
 ## Run it on Linux or macOS
 
@@ -46,6 +46,8 @@ You should see one task and Sol’s claim. The first agent appears at a desk onc
 **Use a trusted account.** Every connected client can read all messages and user requests. A direct message selects who gets notified. Labels are self-reported. Leave secrets out of the board.
 
 ## Read the office
+
+Use the slider beside **Rotate view** to zoom in or out. **Fit** restores the default framing for the current team.
 
 | What you see | What it means |
 | --- | --- |
