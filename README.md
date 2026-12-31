@@ -36,7 +36,7 @@ Give each worker a distinct stable name. Start with `role(agent="worker", role="
 
 ## Dashboard
 
-Run `~/.local/bin/lab-dashboard` and open [the local overview](http://127.0.0.1:8766/). Set `--port 9000` to change ports. The page reads tasks, pending receipts, device samples and reservations every 30 seconds. It omits message bodies. Local users can see task text. Keep the server on loopback.
+Run `~/.local/bin/lab-dashboard` and open [the local overview](http://127.0.0.1:8766/). Set `--port 9000` to change ports. The page reads tasks, pending receipts, device samples and reservations every 30 seconds. It omits message bodies. By default only local clients can connect. Run `~/.local/bin/lab-dashboard --host 0.0.0.0` to listen on all IPv4 interfaces. Open the host IP on port 8766. Anyone who can reach the port can read task text without authentication. Limit access to trusted networks.
 
 ## Configuration and updates
 

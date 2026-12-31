@@ -1,6 +1,7 @@
 """Local read-only board overview. No message bodies or external resources."""
 import argparse
 import sqlite3
+import socket
 import time
 from contextlib import closing
 from datetime import datetime, timezone
@@ -62,7 +63,17 @@ th{{background:#1e303c;font-size:12px;text-transform:uppercase;letter-spacing:1p
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.headers.get("Host") not in {f"{host}:{self.server.server_port}" for host in ("127.0.0.1","localhost")}:
+        address = self.connection.getsockname()[0]
+        hosts = {address}
+        if address == "127.0.0.1":
+            hosts.add("localhost")
+        if self.server.server_address[0] == "0.0.0.0":
+            hosts.update({socket.gethostname().lower(), socket.gethostname().lower() + ".local"})
+        port = self.server.server_port
+        allowed = {f"{host}:{port}" for host in hosts}
+        if port == 80:
+            allowed.update(hosts)
+        if self.headers.get("Host", "").lower() not in allowed:
             return self.send_error(403)
         if self.path != "/":
             return self.send_error(404)
@@ -82,7 +93,8 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port",type=int,default=8766)
-    port = parser.parse_args().port
-    with ThreadingHTTPServer(("127.0.0.1",port),Handler) as server:
-        print(f"http://127.0.0.1:{server.server_port}/",flush=True)
+    parser.add_argument("--host", default="127.0.0.1", help="IPv4 bind address. 0.0.0.0 exposes task data without authentication.")
+    args = parser.parse_args()
+    with ThreadingHTTPServer((args.host,args.port),Handler) as server:
+        print(f"http://{args.host}:{server.server_port}/",flush=True)
         server.serve_forever()
