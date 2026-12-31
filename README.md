@@ -63,7 +63,7 @@ Click an agent, desk, task card or machine to inspect it. The timeline combines 
 
 ### Dashboard password
 
-Run `~/.local/bin/swarm-board update-password` on the board host to set or change the shared password. This also works after a non-interactive install. The dashboard stays locked until a password exists. Changes close existing sessions, including live streams. Sessions last up to 12 hours.
+Run `~/.local/bin/swarm-board update-password` on the board host to set or change the shared password. This also works after a non-interactive install. The dashboard stays locked until a password exists. Changes close existing sessions, including live streams. Sign in once per browser for seven days. Restarting the browser or dashboard keeps the session. Signing out ends the session on that browser. Clearing cookies or opening the board under a different hostname requires a new sign-in.
 
 The host stores a salted scrypt hash in `~/.local/state/lab-board/dashboard.scrypt`. Anyone with the password can read all projects and direct messages. The project selector only filters the view.
 

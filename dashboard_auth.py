@@ -4,15 +4,17 @@ import hashlib
 import hmac
 import os
 import secrets
+import sqlite3
 import sys
 import tempfile
 import threading
 import time
+from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
 PASSWORD = Path.home() / ".local/state/lab-board/dashboard.scrypt"
-TTL = 12 * 3600
+TTL = 7 * 24 * 3600
 
 
 def derive(password, salt):
@@ -39,7 +41,7 @@ def version():
 class Sessions:
     def __init__(self):
         self.lock = threading.Lock()
-        self.tokens = {}
+        self.store = PASSWORD.with_name("dashboard-sessions.sqlite")
         self.attempts = {}
 
     def login(self, password, ip):
@@ -55,18 +57,35 @@ class Sessions:
                 return None
             self.attempts.pop(ip)
             token = secrets.token_urlsafe(32)
-            self.tokens = {k: v for k, v in self.tokens.items() if v[0] > now and v[1] == key}
-            self.tokens[token] = now + TTL, key
+            # The salt changes on every password reset. Keep only a token
+            # digest, the salt and an absolute expiry across service restarts.
+            now = time.time()
+            self.store.touch(mode=0o600, exist_ok=True)
+            with closing(sqlite3.connect(self.store)) as db, db:
+                db.execute("""CREATE TABLE IF NOT EXISTS sessions(
+                    digest BLOB PRIMARY KEY, salt BLOB NOT NULL, expires REAL NOT NULL)""")
+                db.execute("DELETE FROM sessions WHERE expires<=? OR salt<>?", (now, key[:16]))
+                db.execute("INSERT INTO sessions VALUES (?,?,?)",
+                           (self.digest(token), key[:16], now + TTL))
             return token
 
+    @staticmethod
+    def digest(token):
+        return hashlib.sha256(token.encode()).digest()
+
     def valid(self, token):
-        with self.lock:
-            end, key = self.tokens.get(token, (0, None))
-        return end > time.monotonic() and key == version()
+        if not token or not (key := version()) or not self.store.is_file():
+            return False
+        with closing(sqlite3.connect(self.store)) as db:
+            return db.execute(
+                "SELECT 1 FROM sessions WHERE digest=? AND salt=? AND expires>?",
+                (self.digest(token), key[:16], time.time()),
+            ).fetchone() is not None
 
     def logout(self, token):
-        with self.lock:
-            self.tokens.pop(token, None)
+        if token and self.store.is_file():
+            with closing(sqlite3.connect(self.store)) as db, db:
+                db.execute("DELETE FROM sessions WHERE digest=?", (self.digest(token),))
 
 
 def cookie(headers):

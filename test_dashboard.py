@@ -130,13 +130,42 @@ class SessionTest(unittest.TestCase):
         self.assertTrue(sessions.valid(token))
         sessions.logout(token)
         self.assertFalse(sessions.valid(token))
-        with patch.object(auth.time, "monotonic", return_value=100):
+        with patch.object(auth.time, "time", return_value=100):
             token = sessions.login("example-password", "local")
-        with patch.object(auth.time, "monotonic", return_value=100 + auth.TTL):
+        with patch.object(auth.time, "time", return_value=100 + auth.TTL):
             self.assertFalse(sessions.valid(token))
         token = sessions.login("example-password", "local")
         auth.save("different-password")
         self.assertFalse(sessions.valid(token))
+
+    def test_week_across_restarts_and_independent_logout(self):
+        import dashboard_auth as auth
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(auth, "PASSWORD", root / "dashboard.scrypt"))
+        auth.save("example")
+        start = 1_800_000_000
+        with patch.object(auth.time, "time", return_value=start):
+            sessions = auth.Sessions()
+            desktop = sessions.login("example", "local")
+            phone = sessions.login("example", "local")
+        self.assertEqual(sessions.store.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(desktop.encode(), sessions.store.read_bytes())
+        self.assertNotIn(auth.version()[16:], sessions.store.read_bytes())
+        self.assertEqual(auth.TTL, 7 * 86400)
+        with patch.object(auth.time, "time", return_value=start + 7 * 86400 - 1):
+            restarted = auth.Sessions()
+            self.assertTrue(restarted.valid(desktop))
+            restarted.logout(desktop)
+            self.assertFalse(sessions.valid(desktop))
+            self.assertTrue(restarted.valid(phone))
+        with patch.object(auth.time, "time", return_value=start + 7 * 86400):
+            self.assertFalse(auth.Sessions().valid(phone))
+            new = restarted.login("example", "local")
+            with closing(sqlite3.connect(restarted.store)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 1)
+            auth.save("example")
+            self.assertFalse(auth.Sessions().valid(new))
 
     def test_explicit_blank_is_distinct_from_unconfigured(self):
         import dashboard_auth as auth
