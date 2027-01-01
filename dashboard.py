@@ -14,6 +14,7 @@ from pathlib import Path
 
 from urllib.parse import parse_qs
 import dashboard_auth as auth
+import activity
 import resources
 import swarm
 
@@ -44,45 +45,49 @@ CHAT_WINDOW = 180
 
 
 def conversations(c, now):
-    """Recent reciprocal directs only. A single unanswered post is not a conversation."""
-    pairs = set()
-    names = {}
-    talking = set()
-    for sender, recipient in c.execute(
-        """SELECT agent,target FROM events
-           WHERE ts>datetime(?, 'unixepoch') AND ts<=datetime(?, 'unixepoch')
-           AND kind='message' AND target IS NOT NULL AND target<>''""",
-        (now - CHAT_WINDOW, now),
-    ):
+    """Match only reciprocal authored messages. Older servers lack notice markers."""
+    direct = {}
+    for message in c.execute(
+        """SELECT e.id,e.agent,e.target,e.body FROM events e
+           LEFT JOIN board_notices n ON n.event=e.id
+           WHERE e.ts>datetime(?, 'unixepoch') AND e.ts<=datetime(?, 'unixepoch')
+           AND e.kind='message' AND e.target<>'' AND n.event IS NULL
+           AND e.body NOT GLOB 'Resource offer #[0-9]* on *'
+           AND e.body NOT GLOB 'GPU offer #[0-9]* on *'
+           ORDER BY e.id""", (now - CHAT_WINDOW, now)):
+        mid, sender, recipient, body = message
         a, b = sender.lower(), recipient.lower()
-        if a == b or "lab-board-clock" in (a, b):
-            continue
-        names[a] = sender
-        if (b, a) in pairs:
-            talking.update((a, b))
-        pairs.add((a, b))
-    return {names[key] for key in talking}
+        if a != b and "lab-board-clock" not in (a, b):
+            direct[a, b] = dict(id=mid, agent=sender, target=recipient, text=body[:96])
+    quotes = {}
+    for (a, b), msg in direct.items():
+        if (b, a) in direct and (a not in quotes or quotes[a]["id"] < msg["id"]):
+            quotes[a] = msg
+    return quotes
 
 
-def kanban(c, now):
-    # A task stays in progress while any contributor is working on it.
-    return [
-        dict(row)
-        for row in c.execute(
-            """
-        SELECT t.id, a.agent,
-        CASE WHEN t.closed IS NOT NULL THEN 'Closed'
-             WHEN max(w.state='working') THEN 'Doing'
-             WHEN max(w.state='blocked') THEN 'Blocked'
-             ELSE 'Ready' END AS lane
-        FROM tasks t LEFT JOIN task_actor a ON t.id=a.task
-        LEFT JOIN work w ON t.id=w.task AND w.state IN ('working','blocked')
-        WHERE t.closed IS NULL OR t.closed>?
-        GROUP BY t.id ORDER BY t.closed DESC,t.priority DESC,t.id DESC
-    """,
-            (now - 3600,),
-        )
-    ]
+def kanban(c, now, offline):
+    """Expired and unattended work cannot count as ready or running."""
+    rows = c.execute(
+        """SELECT t.id, a.agent, t.closed, d.deadline, w.agent, w.state
+           FROM tasks t JOIN windows d ON d.id=t.id
+           LEFT JOIN task_actor a ON t.id=a.task
+           LEFT JOIN work w ON t.id=w.task AND w.state IN ('working','blocked')
+           WHERE t.closed IS NULL OR t.closed>?
+           ORDER BY t.closed DESC,t.priority DESC,t.id DESC""", (now - 3600,))
+    cards = {}
+    for task, actor, closed, deadline, owner, state in rows:
+        card = cards.setdefault(task, dict(id=task, agent=actor, lane="Ready"))
+        if closed is not None:
+            card["lane"] = "Closed"
+        elif deadline is not None and deadline <= now:
+            card["lane"] = "Expired"
+        elif owner is not None and card["lane"] != "Doing":
+            if owner.lower() not in offline:
+                card["lane"] = "Doing" if state == "working" else "Blocked"
+            elif card["lane"] == "Ready":
+                card["lane"] = "Offline"
+    return list(cards.values())
 
 
 def snapshot(db=DB):
@@ -104,6 +109,14 @@ def snapshot(db=DB):
                 ts>datetime(?, 'unixepoch') AS recent FROM events
             WHERE kind='message' AND agent<>'lab-board-clock'
             ORDER BY id DESC LIMIT 60""", (now-CHAT_WINDOW,))]
+        catalog = resources.catalog(c, now)
+        stages = activity.stages(c, now)
+        for resource in catalog.values():
+            for request in resource.get("recent_requests", []):
+                stages.setdefault(request["work"], dict(stage="waiting", device=request["device"]))
+        actions = activity.client_actions(c, now)
+        for claim in work:
+            claim.update(stages.get(claim["id"], {}))
         agents = {}
         for w in c.execute(
             """SELECT w.id,w.agent,w.task,w.state,w.updated,d.deadline FROM work w
@@ -120,17 +133,13 @@ def snapshot(db=DB):
             if w["state"] in ("working", "blocked"):
                 a["work" if w["state"] == "working" else "blocked"].append(w["task"])
         seen = swarm.last_seen(c, now)
-        speakers = conversations(c, now)
-        talking = {name.lower() for name in speakers}
-        for name in speakers:
-            agents.setdefault(
-                name.lower(),
-                dict(name=name, last=seen.get(name.lower(), now), work=[], blocked=[]),
-            )
+        quotes = conversations(c, now)
+        for key, message in quotes.items():
+            agents.setdefault(key, dict(name=message["agent"], last=seen.get(key, now), work=[], blocked=[]))
         for a in agents.values():
             a["last"] = seen.get(a["name"].lower(), a["last"])
             if swarm.presence_state(a["last"], now) == "dead":
-                a["status"] = "Dead"
+                a["status"] = "Offline"
                 continue
             a["status"] = (
                 ("Working" if now - a["last"] <= RECENT else "Quiet")
@@ -138,12 +147,25 @@ def snapshot(db=DB):
                 else ("Blocked" if a["blocked"] else "Idle")
             )
         contributors = sorted(agents.values(), key=lambda a: a["name"].lower())
-        roster = [a for a in contributors if a["status"] != "Dead"]
-        cards = kanban(c, now)
+        roster = [a for a in contributors if a["status"] != "Offline"]
+        offline = {key for key, a in agents.items() if a["status"] == "Offline"}
+        cards = kanban(c, now, offline)
+        expired = {card["id"] for card in cards if card["lane"] == "Expired"}
+        for claim in work:
+            if claim["state"] in ("working", "blocked"):
+                claim["offline"] = claim["agent"].lower() in offline
+                claim["expired"] = claim["task"] in expired
         inbox = c.execute("""SELECT p.target,count(*),min(e.ts),max(e.ts)
             FROM pending_direct p JOIN events e ON p.id=e.id GROUP BY p.target ORDER BY 2 DESC""").fetchall()
-        catalog = resources.catalog(c, now)
         devices = []
+        transfers = {row["device"]: dict(sender=row["sender"], recipient=row["recipient"])
+                     for row in c.execute(
+                         """SELECT b.device,b.agent sender,h.recipient FROM gpu_handoffs h
+                            JOIN gpu_bookings b ON b.id=h.booking
+                            JOIN gpu_bookings accepted ON accepted.id=h.next_booking
+                            WHERE accepted.start BETWEEN ? AND ? ORDER BY accepted.start""",
+                         (now - 10, now))}
+
         for key, item in catalog.items():
             lock = item.get("lock")
             booked = len(item["reservations"])
@@ -158,18 +180,24 @@ def snapshot(db=DB):
                     status += f" · {lock['waiting']} waiting"
             elif lock and lock["held"] is None and not booked:
                 status = "Lock unknown"
+            signal, display = activity.describe_device(item)
             devices.append(
                 dict(
                     name=key,
                     lock=lock,
                     status=status,
-                    busy=bool(booked or item["offers"] or (lock and lock["held"])),
+                    busy=signal in ("loaded", "unowned", "locked"),
+                    signal=signal, display=display,
+                    transfer=transfers.get(key),
+                    requests=item.get("recent_requests", []),
                     host=item["host"], location=item["location"],
                     kind=item["kind"],
                     capacity=item["capacity"],
                     roots=item["roots"],
                     bookings=[
-                        {k: b[k] for k in ("agent", "work", "until", "exclusive")}
+                        dict(agent=b["agent"], work=b["work"], until=b["until"],
+                             exclusive=b["exclusive"], workload=b["workload"],
+                             offline=b["agent"].lower() in offline)
                         for b in item["reservations"]
                     ],
                     offers=len(item["offers"]),
@@ -194,14 +222,14 @@ def snapshot(db=DB):
         names = [
             escape(a["name"])
             + (" (blocked)" if t["id"] in a["blocked"] else "")
-            + (" (Dead)" if a["status"] == "Dead" else "")
+            + (" (Offline)" if a["status"] == "Offline" else "")
             for a in contributors
             if t["id"] in a["work"] + a["blocked"]
         ]
         late = t["deadline"] and t["deadline"] <= now
         queue += f"""<article><b>T{t["id"]}</b><div>{escape(t["goal"])}
             <small>{" · ".join(names) or "Unclaimed"}</small></div>
-            <span>{"Overdue" if late else stamp(t["deadline"])}</span></article>"""
+            <span>{"Expired" if late else stamp(t["deadline"])}</span></article>"""
     equipment = ""
     for d in devices:
         sample = d["sample"]
@@ -218,7 +246,7 @@ def snapshot(db=DB):
         machine = escape(d["host"] or "No machine label")
         equipment += f"""<article><em>{escape(d["kind"].upper())}</em><div><strong>{escape(d["name"])}</strong>
             <small>{machine} · {d["location"]} to board · {roots}</small><small>{usage}</small><small>{"<br>".join(slots) or "No board bookings"}</small></div>
-            <span>{d["status"]}</span></article>"""
+            <span>{d["display"]}</span></article>"""
     receipts = "".join(
         f"<article><div>{escape(name)}<small>{first} to {last}</small></div><b>{n}</b></article>"
         for name, n, first, last in inbox
@@ -243,7 +271,9 @@ def snapshot(db=DB):
                 dict(
                     name=a["name"],
                     status=a["status"],
-                    chatting=a["name"].lower() in talking,
+                    chatting=a["name"].lower() in quotes,
+                    quote=quotes.get(a["name"].lower()),
+                    action=actions.get(a["name"].lower()),
                 )
                 for a in roster
             ],

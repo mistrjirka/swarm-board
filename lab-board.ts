@@ -160,6 +160,23 @@ export default function board(pi: ExtensionAPI) {
     } catch (e) { ctx.ui.notify("Board watch unavailable: "+String(e),"warning"); }
   });
 
+  // Report only a completed tool category for a watched identity. Never persist
+  // arguments, paths or file contents. A busy or old board must not block a tool.
+  pi.on("tool_result", event => {
+    if (!label || event.isError) return;
+    const action = event.toolName === "read" ? "reading" :
+      ["write","edit","apply_patch"].includes(event.toolName) ? "editing" : null;
+    if (!action) return;
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(path);
+      db.exec("PRAGMA busy_timeout=25");
+      db.prepare(`INSERT OR REPLACE INTO client_activity(agent,action,observed)
+        SELECT ?,?,unixepoch() WHERE EXISTS
+        (SELECT 1 FROM work WHERE agent=? COLLATE NOCASE AND state='working')`).run(label,action,label);
+    } catch { /* Optional display signal. */ } finally { db?.close(); }
+  });
+
   pi.registerCommand("board", {
     description: "Listen for lab-board mentions: /board NAME [all] [T123], /board status, /board off",
     handler: async (args,ctx) => {

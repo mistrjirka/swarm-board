@@ -1,5 +1,6 @@
 """Transactional work queue in the board database. Labels are cooperative identities."""
 
+import activity
 import re
 import sqlite3
 import time
@@ -69,7 +70,7 @@ def setup(path):
     ) SELECT * FROM tree;
   CREATE TABLE IF NOT EXISTS reviews(agent TEXT PRIMARY KEY,due INTEGER NOT NULL,notified INTEGER);
   """)
-        db.executescript(coordination.SCHEMA + hardware.SCHEMA + resources.SCHEMA)
+        db.executescript(coordination.SCHEMA + hardware.SCHEMA + resources.SCHEMA + activity.SCHEMA)
 
 
 @contextmanager
@@ -130,10 +131,11 @@ def clean(s):
 
 
 def emit(c, agent, body, target=""):
-    c.execute(
+    result = c.execute(
         "INSERT INTO events(kind,agent,target,body) VALUES('message',?,?,?)",
         (agent, target, body),
     )
+    c.execute("INSERT INTO board_notices(event) VALUES(?)", (result.lastrowid,))
 
 
 def task_row(c, task):
@@ -538,8 +540,9 @@ def task_update(
     phase: Literal["exploration", "progress", "stagnation"] | None = None,
     criterion: str = "",
     mechanism: str = "",
+    stage: activity.Stage | None = None,
 ) -> dict[str, Any]:
-    """Report evidence and next step. For action=progress, phase=exploration plus criterion and mechanism records a failed test. Distinct mechanisms failing the same check request a peer. phase=stagnation asks directly. phase=progress clears that request after improvement. Progress resumes. Release returns work. Done ends your experiment. Inspect team_work for parallel tasks you can join even with no new messages. During a live budget use task_close separately with evidence. Otherwise done can close a single task without open children. Empty resource clears it."""
+    """Optional stage describes current work for the office. Use only on real updates. Report evidence and next step. For action=progress, phase=exploration plus criterion and mechanism records a failed test. Distinct mechanisms failing the same check request a peer. phase=stagnation asks directly. phase=progress clears that request after improvement. Progress resumes. Release returns work. Done ends your experiment. Inspect team_work for parallel tasks you can join even with no new messages. During a live budget use task_close separately with evidence. Otherwise done can close a single task without open children. Empty resource clears it."""
     agent = actor(agent)
     note = clean(note)
     state = {
@@ -570,6 +573,8 @@ def task_update(
             "UPDATE work SET state=?,note=?,updated=?,resource=? WHERE id=?",
             (state, note, now, resource, work),
         )
+        if stage and action in ("progress", "blocked"):
+            activity.report(c, work, stage, now)
         auto = (
             action == "done"
             and not t["parallel"]
@@ -699,10 +704,12 @@ def task_close(
         return result
 
 
-def check_in(agent):
+def check_in(agent, action=None):
     """Only explicit agent calls count. Never refresh from a background listener."""
     if agent:
         with transaction() as c:
+            if action:
+                activity.observed(c, agent, action, int(time.time()))
             c.execute("""INSERT INTO agent_seen(agent,seen) VALUES(?,?)
                 ON CONFLICT(agent) DO UPDATE SET seen=excluded.seen
                 WHERE agent_seen.seen < excluded.seen""", (agent, int(time.time())))
@@ -713,6 +720,7 @@ def last_seen(c, now):
     return {row[0].lower(): row[1] for row in c.execute("""
         SELECT lower(agent), max(seen) FROM (
             SELECT agent,seen FROM agent_seen
+            UNION ALL SELECT agent,observed FROM client_activity
             UNION ALL SELECT agent,updated FROM work
             UNION ALL SELECT agent,unixepoch(max(ts)) FROM events
                 WHERE ts<=datetime(?, 'unixepoch') GROUP BY agent

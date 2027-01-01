@@ -27,7 +27,7 @@ class DashboardTest(unittest.TestCase):
         with patch("time.time", return_value=103600):
             data = dashboard.snapshot(swarm.DB)
             self.assertEqual(data["scene"]["agents"], [])
-            self.assertIn("A (Dead)", data["queue"])
+            self.assertIn("A (Offline)", data["queue"])
             self.assertNotIn("Unclaimed", data["queue"])
             self.assertEqual(swarm.presence()[0]["presence"], "dead")
             self.assertFalse(swarm.presence()[0]["stale"])
@@ -48,11 +48,12 @@ class DashboardTest(unittest.TestCase):
 
     def test_conversation_window(self):
         with closing(sqlite3.connect(":memory:")) as c:
-            c.execute("CREATE TABLE events(ts,kind,agent,target)")
+            c.execute("CREATE TABLE events(ts,kind,agent,target,id INTEGER PRIMARY KEY,body TEXT DEFAULT 'test')")
 
+            c.execute("CREATE TABLE board_notices(event INTEGER PRIMARY KEY)")
             def send(t, a, b):
                 c.execute(
-                    "INSERT INTO events VALUES(datetime(?, 'unixepoch'),'message',?,?)",
+                    "INSERT INTO events(ts,kind,agent,target) VALUES(datetime(?, 'unixepoch'),'message',?,?)",
                     (t, a, b),
                 )
 
@@ -62,11 +63,11 @@ class DashboardTest(unittest.TestCase):
             send(993, "A", "A")
             send(994, "lab-board-clock", "A")
             send(995, "A", "lab-board-clock")
-            self.assertEqual(dashboard.conversations(c, 1000), set())
+            self.assertEqual(dashboard.conversations(c, 1000), {})
             send(1000, "b", "a")
-            self.assertEqual(dashboard.conversations(c, 1000), {"A", "b"})
+            self.assertEqual(set(dashboard.conversations(c, 1000)), {"a", "b"})
             self.assertEqual(
-                dashboard.conversations(c, 991 + dashboard.CHAT_WINDOW), set()
+                dashboard.conversations(c, 991 + dashboard.CHAT_WINDOW), {}
             )
 
     def test_kanban(self):

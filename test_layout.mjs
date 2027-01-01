@@ -1,3 +1,4 @@
+import {agentView} from './web/details.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {avatarStyle, assignSeats, cardPages, floorPlan, pairGuests, officeRoute} from './web/office.js';
@@ -83,4 +84,22 @@ test('each agent keeps a distinct outfit when guests and workers swap places', (
   const outfits=moved.map((_,i)=>avatarStyle(i));
   assert.equal(new Set(outfits.slice(0,12).map(a=>a.shirt)).size,12);
   assert.equal(new Set(outfits.map(a=>[a.shirt,a.hat,a.cut].join())).size,24);
+});
+
+test('conversation, reading and device activity can coexist',()=>{
+  const agent={name:'Lee',status:'Quiet',chatting:true,quote:{text:'status'}};
+  const work={id:1,state:'working'};
+  const d={name:'lab/npu',signal:'loaded',bookings:[{work:1}]};
+  const view=agentView(agent,[work],[d]);
+  assert.equal(view.mode,'monitoring');
+  assert.equal(view.quote.text,'status');
+  const reading=agentView({...agent,action:'reading'},[work],[d]);
+  assert.equal(reading.mode,'reading');
+  assert.equal(reading.phase,'monitoring');
+  assert.equal(agentView(agent,[work],[{...d,signal:'reserved'}]).mode,'reserved');
+  assert.equal(agentView(agent,[work],[]).mode,'quiet');
+  assert.equal(agentView(agent,[{...work,stage:'scoring'}],[]).mode,'scoring');
+  assert.equal(agentView(agent,[{...work,stage:'waiting',device:d.name}],[]).title,'Waiting · lab/npu');
+  assert.equal(agentView(agent,[],[]).mode,'talking');
+  assert.equal(agentView({status:'Idle'},[],[d]).mode,'coffee');
 });

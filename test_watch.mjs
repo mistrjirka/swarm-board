@@ -31,6 +31,13 @@ try {
   const send = (agent="Neon",target="")=>db.prepare("INSERT INTO events(kind,agent,target) VALUES('message',?,?)").run(agent,target);
   board(pi);
   await pi.command("Kimi all",ctx);
+  db.exec("CREATE TABLE client_activity(agent TEXT PRIMARY KEY,action,observed); CREATE TABLE work(agent,state); INSERT INTO work VALUES('Kimi','working')");
+  run("tool_result",{toolName:"read",input:{path:"private"}});
+  assert.equal(db.prepare("SELECT action FROM client_activity").get().action,"reading");
+  run("tool_result",{toolName:"write",isError:true});
+  assert.equal(db.prepare("SELECT action FROM client_activity").get().action,"reading");
+  run("tool_result",{toolName:"edit",input:{path:"private"}});
+  assert.equal(db.prepare("SELECT action FROM client_activity").get().action,"editing");
   const attempt = agent => run("tool_call",{toolName:"mcp",input:{tool:"lab-board_post",args:{agent}}})[0];
   assert.equal(attempt("kimi-other").block,true);
   assert.equal(attempt("@kimi"),undefined);

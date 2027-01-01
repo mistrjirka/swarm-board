@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 
+import activity
 import hardware
 import swarm
 
@@ -44,7 +45,11 @@ def run(agent, work, device, workload, minutes, prepare, command):
     agent = swarm.actor(agent)
     check_claim(agent, work, minutes)
     if prepare:
-        status = execute(prepare)
+        activity.launcher_stage(work, "preparing", device)
+        try:
+            status = execute(prepare)
+        finally:
+            activity.launcher_stage(work, None, device)
         if status:
             return status
     booking = hardware.gpu_reserve(
@@ -62,6 +67,7 @@ def run(agent, work, device, workload, minutes, prepare, command):
         )
     outcome = "cancelled"
     try:
+        activity.launcher_stage(work, "running", device, minutes * 60)
         status = execute(command)
         if status >= 0:
             outcome = "valid" if status == 0 else "invalid"

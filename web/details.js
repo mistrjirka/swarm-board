@@ -29,9 +29,11 @@ function since(ts){
   n.title=date(ts);
   return n;
 }
+function workLabel(w){return w.expired?'Expired':w.offline?'Offline':w.state}
 function workLine(w){
-  const b=row('task',w.task,node('strong','W'+w.id+' · '+w.agent),badge(w.state),since(w.updated));
+  const b=row('task',w.task,node('strong','W'+w.id+' · '+w.agent),badge(workLabel(w)),since(w.updated));
   b.append(node('div',w.approach,'body'));
+  if(w.stage&&!w.offline&&!w.expired)b.append(node('span',w.stage+(w.device?' · '+w.device:''),'badge'));
   if(w.note)b.append(node('div',w.note,'body note'));
   return b;
 }
@@ -39,6 +41,25 @@ function message(m,full=false){
   return row('message',m.id,node('strong',m.agent+' → '+(m.target||'Everyone')),
     node('time',full?date(m.updated):when(m.updated)),node('div',full?m.body:short(m.body,124),'body'));
 }
+// A reservation is an association, never proof that the owner launched a kernel.
+export function agentView(agent, claims, devices){
+  const owned=devices.filter(d=>d.bookings.some(b=>claims.some(w=>w.id===b.work)));
+  const loaded=owned.some(d=>d.signal==='loaded');
+  const reported=claims.find(w=>w.stage);
+  const stage=reported?.stage;
+  const phase=stage || (loaded?'monitoring':owned.length?'reserved':null);
+  const attention=agent.action || phase ||
+    (claims.some(w=>w.state==='working')?(agent.status==='Quiet'?'quiet':'assigned'):
+     claims.length?'waiting':agent.chatting?'talking':'coffee');
+  const labels={editing:'Editing',reading:'Reading',preparing:'Preparing',scoring:'Scoring',
+    running:'Running',monitoring:'Monitoring',reserved:'Reserved',waiting:'Waiting',
+    quiet:'Quiet',assigned:'On task',talking:'Talking',coffee:'Idle'};
+  const label=labels[attention];
+  const quote=agent.quote?{...agent.quote,text:short(agent.quote.text,32)}:null;
+  return {...agent,quote,mode:attention,label,phase,devices:owned.map(d=>d.name),
+    title:[label,phase&&attention!==phase?labels[phase]:null,stage==='waiting'?reported.device:null,...owned.map(d=>d.name)].filter(Boolean).join(' · ')};
+}
+
 export function inspector(onScene,onSelect,skin){
   let raw,data,selection,tab='office';
   const project=el('project'),detail=el('detail'),grid=document.querySelector('.grid');
@@ -88,8 +109,13 @@ export function inspector(onScene,onSelect,skin){
       heading(a.name,a.status);
       const change=node('button','Change skin','change');
       change.onclick=()=>skin(a.name);
-      if(a.status!=='Dead')box.append(change);
-      box.append(node('h3','Current work'));
+      if(a.status!=='Offline')box.append(change);
+      else box.append(node('p','Offline. Claims and bookings may outlive this agent.'));
+      if(a.view)box.append(node('h3',a.view.label+(a.view.chatting?' · In conversation':'')));
+      for(const d of devices.filter(d=>d.bookings.some(b=>same(b.agent,a.name)))){
+        box.append(row('device',d.name,d.name,badge(d.display),d.sample?d.sample.busy+'%':''));
+      }
+      box.append(node('h3',a.status==='Offline'?'Unreleased claims':'Current work'));
       const claims=work.filter(w=>same(w.agent,id)&&current(w)&&[...a.work,...a.blocked].includes(w.task));
       if(!claims.length)box.append(node('p','No current claim.'));
       for(const w of claims){
@@ -135,20 +161,25 @@ export function inspector(onScene,onSelect,skin){
       const d=devices.find(d=>d.name===id);
       if(d){
         const lock=d.lock;
-        const state=lock?.held?'Locked':d.bookings.some(b=>b.exclusive)?'Exclusive':d.bookings.length?'Booked':d.offers?'Handoff':'Unbooked';
+        const state=d.display;
         heading(d.kind.toUpperCase(),state);
         box.append(node('strong',id),node('p',(d.host||'Unlabelled host')+' · '+d.location),
           node('h3',d.bookings.length+' / '+d.capacity+' slots reserved on the board'),
           node('p',d.sample?(d.sample.free_mib??'—')+' MiB free · '+(d.sample.busy??'—')+'% load':'No live telemetry'));
+        if(d.sample)box.append(node('p','Sampled '+when(d.sample.ts)+' · load is device-wide'));
+        if(d.signal==='unowned')box.append(node('p','No live booking. Process owner unknown.'));
+        if(d.transfer)box.append(node('p',d.transfer.sender+' → '+d.transfer.recipient));
         if(lock){
           const label=lock.held===null?'Host lock unknown':lock.held?'Host lock held':'Host lock clear';
           box.append(node('p',label+(lock.waiting===null?'':' · '+lock.waiting+' waiting')));
         }
         for(const b of d.bookings){
           const w=work.find(w=>w.id===b.work);
-          const title='W'+b.work+' · '+b.agent+' until '+date(b.until);
+          const title='W'+b.work+' · '+b.agent+(b.offline?' (offline)':'')+(b.exclusive?' · Exclusive':'')+' until '+date(b.until);
+          box.append(node('p',b.workload));
           box.append(w?row('task',w.task,title):node('p',title));
         }
+        for(const r of d.requests)box.append(node('p','Recent request · '+r.agent+' · W'+r.work));
         if(d.offers)box.append(node('p',d.offers+' pending transfers'));
         for(const root of d.roots)if(tasks.some(t=>t.id===root))box.append(row('task',root,'Project T'+root));
       }
@@ -166,25 +197,36 @@ export function inspector(onScene,onSelect,skin){
     const ids=new Set(tasks.map(t=>t.id));
     const work=details.work.filter(w=>ids.has(w.task));
     const involved=new Set(work.map(w=>w.agent.toLowerCase()));
-    const team=details.team.filter(a=>!root||involved.has(a.name.toLowerCase()));
+    const team=details.team.filter(a=>!root||involved.has(a.name.toLowerCase()))
+      .map(a=>({...a,work:a.work.filter(id=>ids.has(id)),blocked:a.blocked.filter(id=>ids.has(id))}));
     const messages=details.messages.filter(m=>!root||involved.has(m.agent.toLowerCase())||involved.has(m.target?.toLowerCase()));
     const devices=details.devices.filter(d=>!root||!d.roots.length||d.roots.includes(root));
     data={team,tasks,work,messages,devices};
-    const agents=scene.agents.filter(a=>team.some(b=>a.name===b.name)).map(a=>{
-      const w=work.find(w=>same(a.name,w.agent)&&current(w)&&team.some(b=>b.name===a.name&&[...b.work,...b.blocked].includes(w.task)));
-      const m=messages.find(m=>same(m.agent,a.name)&&m.target&&m.recent&&
-        messages.some(r=>same(m.target,r.agent)&&same(r.target,m.agent)&&r.recent));
-      return {...a,title:w?(w.approach.length>=12?w.approach:tasks.find(t=>t.id===w.task).goal):'',quote:a.chatting&&m?{id:m.id,target:m.target,text:short(m.body,32)}:null};
-    });
+    const agents=[];
+    for(const a of team){
+      if(a.status==='Offline')continue;
+      const actor=scene.agents.find(b=>same(b.name,a.name));
+      if(!actor)continue;
+      const claims=work.filter(w=>same(a.name,w.agent)&&current(w)&&[...a.work,...a.blocked].includes(w.task));
+      if(root&&!claims.length&&actor.status!=='Idle'){
+        a.status='Elsewhere';
+        continue;
+      }
+      const quote=actor.quote&&team.some(b=>same(b.name,actor.quote.target))?actor.quote:null;
+      const status=claims.length&&!claims.some(w=>w.state==='working')?'Blocked':actor.status;
+      const view=agentView({...actor,status,quote,chatting:Boolean(quote)},claims,devices);
+      a.view=view;
+      agents.push(view);
+    }
     const display={...scene,agents,cards:tasks.map(t=>({...cards.get(t.id),title:t.goal})),
       devices};
     if(!selection||!selection.id||selection.id==='undefined'){
       const a=agents.find(a=>a.status==='Working')||agents[0];
       selection=a?{type:'agent',id:a.name}:{type:'task',id:String(tasks[0]?.id)};
     }
-    const open=tasks.filter(t=>!t.closed);
+    const open=tasks.filter(t=>!t.closed&&t.lane!=='Expired');
     el('metrics').replaceChildren(...['Working','Blocked','Ready'].map(s=>{
-      const count=s==='Working'?agents.filter(a=>a.status===s).length:open.filter(t=>t.lane===s).length;
+      const count=s==='Working'?agents.filter(a=>a.status===s&&a.mode!=='waiting').length:open.filter(t=>t.lane===s).length;
       const b=badge(s);b.append('  '+count);b.title=s==='Working'?'Working agents':s+' tasks';return b;
     }));
     const due=open.map(t=>t.deadline).filter(Boolean).sort((a,b)=>a-b)[0];
@@ -195,7 +237,7 @@ export function inspector(onScene,onSelect,skin){
     header.append('Task',node('span','Assignee'),node('span','State'));
     queue.append(header);
     for(const t of tasks){
-      const owners=work.filter(w=>w.task===t.id&&current(w)).map(w=>w.agent+(team.some(a=>same(a.name,w.agent)&&a.status==='Dead')?' (Dead)':''));
+      const owners=work.filter(w=>w.task===t.id&&current(w)).map(w=>w.agent+(team.some(a=>same(a.name,w.agent)&&a.status==='Offline')?' (Offline)':''));
       queue.append(row('task',t.id,text('T'+t.id+' · '+t.goal,65),text(owners.join(', ')||'—',32),badge(t.lane)));
     }
     if(!tasks.length)queue.append(node('p','No open tasks.'));
@@ -203,11 +245,11 @@ export function inspector(onScene,onSelect,skin){
     timeline.replaceChildren();
     if(root)timeline.append(node('p','Includes messages from project participants across the board.'));
     for(const item of [...messages,...work].sort((a,b)=>b.updated-a.updated).slice(0,80)){
-      timeline.append('body' in item?message(item):row('task',item.task,node('strong','W'+item.id+' · '+item.agent+' · '+item.state),
+      timeline.append('body' in item?message(item):row('task',item.task,node('strong','W'+item.id+' · '+item.agent+' · '+workLabel(item)),
         node('time',when(item.updated)),node('div',short(item.note||item.approach,120),'body')));
     }
-    el('people').replaceChildren(...team.map(a=>row('agent',a.name,a.name,badge(a.status),since(a.last))));
-    el('equipment').replaceChildren(...devices.map(d=>row('device',d.name,d.name+' · '+d.location,badge(d.kind.toUpperCase()),d.status)));
+    el('people').replaceChildren(...team.map(a=>row('agent',a.name,a.name,badge(a.view?.label??a.status),since(a.last))));
+    el('equipment').replaceChildren(...devices.map(d=>row('device',d.name,d.name+' · '+d.location,badge(d.display),d.sample?d.sample.busy+'%':d.status)));
     if(!devices.length)el('equipment').append(node('p','No registered resources.'));
     renderDetail();
     onScene(display);

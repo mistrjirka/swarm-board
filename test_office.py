@@ -69,8 +69,18 @@ def main():
         chat.setup()
         t = swarm.task_create("Oak", "Check offline search", "Verify rankings")["task"]
         w = swarm.task_claim("Oak", t, "test")["work"]
+        swarm.task_update("Oak", w, "progress", "Editing", stage="editing")
         other = swarm.task_create("Ash", "Run smoke tests", "Pass")["task"]
-        swarm.task_claim("Ash", other, "test")
+        import hardware
+        import resources
+        import time
+
+        v = swarm.task_claim("Ash", other, "test")["work"]
+        resources.resource_register("Ash", other, "studio/npu", "npu")
+        hardware.gpu_reserve("Ash", v, "studio/npu", "inference", 10)
+        with swarm.transaction() as c:
+            c.execute("INSERT INTO gpu_samples VALUES(?,?,?,?,?,?,?)",
+                      ("studio/npu", int(time.time()), None, None, 99, 1, 0))
         server = subprocess.Popen(
             [sys.executable, "dashboard.py", "--port", "0"],
             env=dict(os.environ, HOME=home),
@@ -139,11 +149,15 @@ def main():
         chat.post("Ash", "private message sample", "Oak")
         chat.post("Oak", "reply", "Ash")
         page.wait_for_function(
-            """()=>document.querySelectorAll('[data-activity="talking"]').length===2"""
+            """()=>document.querySelectorAll('[data-conversation]').length===2"""
         )
         assert stage.get_attribute("data-desks") == desks
-        assert page.locator('[data-skin="head"][data-activity="talking"]').count() == 1
+        assert page.locator('[data-skin="head"][data-conversation]').count() == 1
         assert "private message sample" in page.content()
+        assert not stage.locator('[data-activity="coffee"]').count()
+        assert stage.locator('.quote').count() == 2
+        assert stage.locator('[data-activity="monitoring"][data-conversation]').count() == 1
+        assert stage.locator('[data-activity="typing"]').count() == 1
         swarm.task_update("Oak", w, "blocked", "waiting")
         page.wait_for_selector(f'#stage[data-moving="{t}"]', timeout=8000)
         page.wait_for_selector("#stage[data-moving]", state="detached", timeout=12000)
@@ -156,6 +170,7 @@ def main():
             return stage.clientWidth <= innerWidth && canvas.width === stage.clientWidth;
         }""")
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
+        assert stage.locator('[data-activity="monitoring"]').evaluate("el=>el.scrollWidth<=el.clientWidth")
         scene = stage.bounding_box()
         clock = page.locator("#clock").bounding_box()
         assert clock["y"] + clock["height"] <= scene["y"]
@@ -168,6 +183,13 @@ def main():
         page.click('[data-tab="activity"]')
         page.locator("#timeline [data-type=message]", has_text="private message sample").first.click()
         assert "private message sample" in page.inner_text("#detail")
+        with swarm.transaction() as c:
+            c.execute("UPDATE work SET updated=updated-3700 WHERE agent='Ash'")
+            c.execute("UPDATE agent_seen SET seen=seen-3700 WHERE agent='Ash'")
+            c.execute("UPDATE events SET ts=datetime(ts,'-3700 seconds') WHERE agent='Ash'")
+        page.wait_for_selector('#stage [data-activity][data-key="Ash"]', state="detached", timeout=12000)
+        assert "Offline" in page.locator('#people [data-key="Ash"]').text_content()
+        assert "99%" in page.locator('#equipment [data-key="studio/npu"]').text_content()
         dashboard_auth.save("replacement-test-password")
         page.wait_for_selector("input[name=password]", timeout=12000)
         assert "private message sample" not in page.content()

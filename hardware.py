@@ -91,8 +91,8 @@ def latest_samples(c, now):
         row["device"]: dict(row)
         for row in c.execute(
             """SELECT s.* FROM gpu_samples s
-           JOIN (SELECT device, max(ts) ts FROM gpu_samples WHERE ts >= ? GROUP BY device) latest
-           USING(device,ts) WHERE s.ts <= ? AND s.busy IS NOT NULL""",
+           JOIN (SELECT device, max(ts) ts FROM gpu_samples WHERE ts BETWEEN ? AND ? GROUP BY device) latest
+           USING(device,ts) WHERE s.busy IS NOT NULL""",
             (now - SAMPLE_MAX_AGE, now),
         )
     }
@@ -205,7 +205,7 @@ def gpu_status(
     return dict(
         devices=out,
         fastest_measured_option=min(options)[1] if options else None,
-        mode="observe only. Cross-check live jobs, access, memory and host locks. Keep paired timings on one GPU.",
+        mode="observe only. Cross-check live jobs, access, memory and host locks. Keep paired timings on one resource. Fastest may waste scarce capacity for small checks.",
     )
 
 
@@ -218,7 +218,7 @@ def gpu_reserve(
     exclusive: bool = False,
     renew: int | None = None,
 ) -> dict[str, Any]:
-    """Record an advisory booking for an active claim. Use exclusive for timing. No host lock or access granted. Renew only with your matching booking ID."""
+    """Compare resource_status first. Use the least scarce suitable resource for small checks. Record an advisory booking for an active claim. Use exclusive for timing. No host lock or access granted. Renew only with your matching booking ID."""
     agent = s.actor(agent)
     workload = s.clean(workload).lower()
     device = resources.canonical(device)
@@ -266,17 +266,26 @@ def _reserve(c, now, agent, work, device, workload, minutes, exclusive, renew):
             raise ValueError("No matching live reservation")
         c.execute("UPDATE gpu_bookings SET until=? WHERE id=?", (until, renew))
         return dict(granted=True, booking=renew, until=until)
+    def unavailable(reason, **details):
+        c.execute(
+            "INSERT OR REPLACE INTO resource_requests(work,device,expires) VALUES(?,?,?)",
+            (work, device, now + 120),
+        )
+        return dict(granted=False, reason=reason, **details)
+
     if active and (exclusive or any(x["exclusive"] for x in active)):
-        return dict(granted=False, reason="exclusive booking", conflicts=active)
+        return unavailable("exclusive booking", conflicts=active)
     pending = offers(c, now, device=device)
     if pending and (
         exclusive
         or len(active) + len(pending) >= capacity
         or any(h["recipient_work"] == work for h in pending)
     ):
-        return dict(granted=False, reason="pending handoff", handoffs=pending)
+        return unavailable("pending handoff", handoffs=pending)
     if len(active) >= capacity:
-        return dict(granted=False, reason="resource fully booked", conflicts=active)
+        return unavailable("resource fully booked", conflicts=active)
+    c.execute("DELETE FROM resource_requests WHERE work=?", (work,))
+    c.execute("DELETE FROM work_activity WHERE work=? AND stage IN ('preparing','waiting')", (work,))
     n = len(active) + 1
     for x in active:
         c.execute("UPDATE gpu_bookings SET peak=max(peak,?) WHERE id=?", (n, x["id"]))
@@ -333,6 +342,8 @@ def gpu_finish(
             (now, outcome, runtime_s, queue_s, transfer_s, booking, agent),
         ).rowcount:
             raise ValueError("Unknown, closed or differently owned booking")
+        c.execute("""DELETE FROM work_activity WHERE work=? AND stage='running'
+                     AND (device IS NULL OR device=?)""", (source["work"], source["device"]))
         result = dict(released=True, booking=booking)
         if offer_to_work is None:
             return result

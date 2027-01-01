@@ -1,5 +1,6 @@
 """Task-tree membership for shared resources. Registration never configures a probe."""
 
+import activity
 import json
 import os
 from pathlib import Path
@@ -273,12 +274,15 @@ def catalog(c, now, root=None):
             continue
         item["sample"] = samples.get(key)
         selected[key] = item
+    for row in activity.recent_requests(c, now):
+        if row["device"] in selected:
+            selected[row["device"]].setdefault("recent_requests", []).append(row)
     observe_locks(selected)
     return selected
 
 
 def resource_status(task: int | None = None) -> dict[str, Any]:
-    """List task-tree resources, global bookings and pending transfers. Omit task to discover shared keys. Configured GPU names are optional operator inventory. Optional lock.held and lock.waiting describe a local host queue separately from bookings. Neither measures utilization."""
+    """Compare task-tree resources before booking. Check global bookings, handoffs and recent_requests (denied requests in the past two minutes, no guaranteed queue). Keep scarce resources free for larger or constrained jobs. Omit task to discover shared keys. Configured GPU names are optional operator inventory. Optional lock.held and lock.waiting describe a local host queue separately from bookings. Neither measures utilization."""
     import hardware as hw
 
     with s.transaction(False) as c:

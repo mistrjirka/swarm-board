@@ -118,5 +118,17 @@ canvas{display:block;width:100%;height:100%}
 #pager button{background:transparent;border:0;border-radius:50%;padding:0;width:32px;height:32px;font-size:20px}
 #pager button:disabled{opacity:.35;cursor:default}
 #pager button:enabled:hover{background:#ffdfab}
-.compact .desk-label[data-activity]{max-width:min(14ch,18%)}
+.desk-label[data-activity]{display:flex;align-items:center;width:max-content}
+.desk-label[data-activity]:before{flex:none}
+.desk-label[data-activity]>span{overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.compact .desk-label[data-activity]{max-width:clamp(104px,22%,158px)}
 #zoom{width:clamp(54px,8vw,116px);padding:0;accent-color:var(--rust);cursor:pointer}
+.Offline,.Expired,.Quiet{color:#5c5754;background:#e6e3df}
+.Monitoring,.Running,.Active,.Reading,.Scoring{color:#145853;background:#d2eddf}
+.Waiting,.Reserved,.Preparing{color:#77451a;background:#ffe8b5}
+.desk-label[data-signal="loaded"]{background:#236147}
+.desk-label[data-signal="unowned"]{background:#a44c28}
+.desk-label[data-signal="reserved"]{background:#805423}
+.desk-label[data-signal="unknown"]{background:#625f5b}
+.desk-label[data-transfer]{background:#246880}
+.desk-label[data-conversation]{border-bottom:2px solid #65a6a4}

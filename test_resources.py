@@ -131,15 +131,59 @@ class ResourceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.resource_register("A", self.a, "lab/npu", "npu", remove=True)
 
+    def test_offline_owner_and_load_are_independent(self):
+        now = int(s.time.time())
+        key = "studio/npu"
+        r.resource_register("A", self.a, key, "npu")
+        s.task_deadline("A", self.a, s.utc(now + 7200))
+        booking = hw.gpu_reserve("A", self.w, key, "trial", 100)["booking"]
+
+        def device():
+            return dashboard.snapshot(s.DB)["details"]["devices"][0]
+
+        self.assertEqual(device()["signal"], "reserved")
+        self.assertFalse(device()["busy"])
+        with s.transaction() as c:
+            c.executemany("INSERT INTO gpu_samples VALUES(?,?,?,?,?,?,?)", [
+                (key, now, None, None, 0, 0, 0),
+                (key, now + 3700, None, None, 99, 1, 0),
+            ])
+        self.assertIn("low load", device()["display"])
+        with patch("time.time", return_value=now + 3700):
+            frame = dashboard.snapshot(s.DB)
+            self.assertFalse(frame["scene"]["agents"])
+            self.assertEqual(device()["signal"], "loaded")
+            self.assertTrue(device()["bookings"][0]["offline"])
+            self.assertEqual(next(c["lane"] for c in frame["scene"]["cards"] if c["id"] == self.child), "Offline")
+            hw.gpu_finish("A", booking, "valid")
+            self.assertEqual(device()["signal"], "unowned")
+        with patch("time.time", return_value=now + 3900):
+            self.assertEqual(device()["signal"], "unknown")
+        with patch("time.time", return_value=now + 7201):
+            frame = dashboard.snapshot(s.DB)
+            self.assertEqual(next(c["lane"] for c in frame["scene"]["cards"] if c["id"] == self.child), "Expired")
+
     def test_handoff(self):
         r.resource_register("A", self.a, "mac/ane", "neural")
         r.resource_register("B", self.b, "mac/ane", "neural")
         old = hw.gpu_reserve("A", self.w, "mac/ane", "bench", 4)["booking"]
+        self.assertFalse(hw.gpu_reserve("B", self.v, "mac/ane", "batch", 10)["granted"])
+        def device():
+            return r.resource_status(self.a)["resources"]["mac/ane"]
+        self.assertEqual(device()["recent_requests"][0]["work"], self.v)
+        with patch("time.time", return_value=int(s.time.time()) + 121):
+            self.assertNotIn("recent_requests", device())
         self.assertTrue(
             hw.gpu_finish("A", old, "valid", offer_to_work=self.v)["offered"]
         )
         new = hw.gpu_handoff("B", old, "accept", "bench", 3)
         self.assertTrue(new["granted"])
+        frame = dashboard.snapshot(s.DB)
+        self.assertEqual(frame["details"]["devices"][0]["transfer"], {"sender":"A", "recipient":"B"})
+        self.assertFalse(any(a["chatting"] for a in frame["scene"]["agents"]))
+        self.assertNotIn("recent_requests", device())
+        with patch("time.time", return_value=int(s.time.time()) + 11):
+            self.assertIsNone(dashboard.snapshot(s.DB)["details"]["devices"][0]["transfer"])
         hw.gpu_finish("B", new["booking"], "valid")
         r.resource_register("B", self.b, "mac/ane", "neural", remove=True)
         self.assertFalse(r.resource_status(self.b)["resources"])
