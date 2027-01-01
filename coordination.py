@@ -69,7 +69,7 @@ def role(agent: str, role: str) -> dict[str, Any]:
                     (owner,),
                 )
             ],
-            instruction="Use this agent label on every call. Read unread_direct.read if present. Check live work before resuming your role.",
+            instruction="Use this agent label on every call. Read unread_direct.read if present. Check live work before resuming your role. Keep one wake mechanism active throughout swarm work, including after final replies. Use lab-watch NAME --task ROOT --after ID in a completion-notifying background tool, or verified native push. On activity rearm with next_after before processing.",
         )
 
 

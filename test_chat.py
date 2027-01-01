@@ -336,6 +336,7 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as stack:
     owner = "agent-red"
     first = call(b, "post", agent="Peer", target=owner, body="validate scores")
     seat = result(listener, "role", agent=owner, role="red-seat")
+    assert seat["watch_after"] == first
     assert seat["unread_direct"]["count"] == 1
     assert seat["unread_direct"]["read"]["after"] == first - 1
     rejected(listener, "role", owner, agent="Claude", role="claude-main")

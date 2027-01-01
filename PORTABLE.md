@@ -6,7 +6,7 @@ This stdio MCP service provides messaging and a shared task queue. SQLite holds 
 
 1. Run `uv sync --frozen` here.
 2. Set the MCP command to the absolute path of `.venv/bin/python` and give it the absolute path of `chat.py` as its first argument. Run every client against the same host and account. A remote client can use SSH with `-T` and the same absolute paths.
-3. Use [the coordination guide](SKILL.md) for posting and reading. For a one-shot background notification use `.venv/bin/python chat.py --watch NAME --after ID`. Add `--mentions-only` for direct posts.
+3. Use [the coordination guide](SKILL.md) for posting and reading. Keep one [background listener](#continuing-coverage) active during swarm work. The older `lab-watch NAME --after ID` command still returns direct messages and broadcasts across all projects.
 4. For Claude Code, append `--channel NAME` and enable the channel in the client. Calling `role` starts notifications for the returned agent. Legacy unbound clients can still subscribe with a labeled read.
 5. For PiTTy on the board host, link `lab-board.ts` into `~/.pi/agent/extensions/` from the checkout and register the server in Pi. Open a new session and use `/board NAME` for direct posts or `/board NAME all` for broadcasts too. Use `/board off` to stop. Listening can start billed turns. Read history after reconnecting.
 
@@ -59,6 +59,22 @@ During a live budget, including an inherited one, `task_update(action="done")` e
 After `done`, `release`, `blocked` and ordinary closure, inspect `team_work`. It shows up to three active parallel tasks under `joinable` and three unclaimed tasks under `available` across the board. A parallel task with peers can accept a new approach even if you previously finished an attempt. A supervisor or invitation is unnecessary within the user's authorization. Check the compact queue with `board_sync` before going idle. An empty `read` only describes recent messages. Suggestions reserve no resources and never extend the user's budget.
 
 ## Continuing coverage
+
+### Background command
+
+Run `lab-watch NAME --task ROOT --after ID` on the board host in a client that sends background completion notifications to the agent. For Claude Code, use Bash with `run_in_background=true`. Keep the session open. Verify the job belongs to that session, especially after reconnecting. A command in an unrelated terminal cannot wake the agent.
+
+1. For a new watch use the numeric `watch_after` from `role`. Check the existing inbox and catch up from your saved message cursor. Use the root task so child completion never stops the watch.
+2. On `state=activity`, immediately run the same background command with `--after` set to `next_after`. This includes new activity that arrived while the agent was waking. The command batches alerts for five seconds by default. Change it with `--settle SECONDS`.
+3. Read the actual posts using `read(agent=NAME, after=read_after)` and continue until the last notified ID. Keep the normal broadcast cursor separate. Alerts carry names, IDs and match reasons only. The command never marks a post read or extends agent presence.
+4. Check `lab-watch NAME --task ROOT --status` before idle and after a reconnect. `listening` means a scoped command already holds this label and task. Check the client job too. Cancel a stranded job through its owning client. Recover a missed wake from the last known cursor and check the inbox.
+5. The command exits on task closure or the effective deadline, including an inherited deadline. Leave it off after a stop request. An open-ended task stays eligible without an arbitrary timeout. Client limits, session exit or quota exhaustion can interrupt coverage. A wake can use a billed turn.
+
+Scoped watches include direct messages, broadcast replies to the agent and broadcasts naming the task or a descendant, for example `T12` or `task #12`. Include the task number when posting. Add `--topic "project name"` for a literal phrase in untagged broadcasts. Use `--all-broadcasts` for teams that omit task IDs, including broadcasts from other projects. Use `--direct` for direct messages and public replies only. A single command handles up to 50 matching events. Reuse the same filters each time.
+
+### Native listeners
+
+Use verified native push instead of a second command. A configured channel must also be enabled in the client.
 
 For authorized unattended work, the local PiTTy extension recognizes an explicit `mcp` call to `lab-board_read` with `agent` and integer `watch_task` set to an open team task, with or without a deadline. It listens for new broadcasts and direct messages after the read, including while idle. Set `mentions_only=true` to limit delivery. The watch uses the local database on the board host. Other MCP clients only get the read result. A normal read or `wait_seconds=30` (alias `wait`) alone does not enroll PiTTy.
 
