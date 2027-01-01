@@ -47,5 +47,6 @@ grep -Fq '~/.local/bin/swarm-board update-password' "$tmp/setup.html"
 test -x "$HOME/.local/bin/swarm-board"
 "$HOME/.local/bin/lab-board" --init
 "$HOME/.local/bin/lab-gpu" --help >/dev/null
+"$HOME/.local/bin/lab-run" --help >/dev/null
 "$HOME/.local/bin/lab-watch" worker --help >/dev/null
 echo 'PASS clean install, reinstall, database, dashboard and launchers'

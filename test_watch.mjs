@@ -61,6 +61,23 @@ try {
   assert.equal(run("tool_result",event)[0],undefined);
   run("session_shutdown",{});
   assert.equal(tick,undefined);
+  db.exec("CREATE TABLE tasks(id INTEGER PRIMARY KEY,closed); CREATE TABLE windows(id INTEGER PRIMARY KEY,deadline); INSERT INTO tasks VALUES(7,NULL); INSERT INTO windows VALUES(7,NULL)");
+  const watch={toolName:"mcp",toolCallId:"open",input:{tool:"lab-board_read",args:{agent:"kimi",watch_task:7}},content:[]};
+  const enroll=()=>{run("tool_call",watch);run("tool_result",watch)};
+  enroll();
+  send(); tick();
+  assert.equal(alerts.at(-1).details.task,7);
+  db.exec("UPDATE windows SET deadline=unixepoch()+20");
+  tick(); assert.equal(typeof tick,"function");
+  db.exec("UPDATE windows SET deadline=NULL");
+  tick(); assert.equal(typeof tick,"function");
+  db.exec("UPDATE windows SET deadline=unixepoch()-1");
+  tick(); assert.equal(tick,undefined);
+  db.exec("UPDATE windows SET deadline=NULL");
+  enroll();
+  db.exec("UPDATE tasks SET closed=unixepoch()");
+  tick(); assert.equal(tick,undefined);
+  console.log("PASS open watch handles deadline changes, expiry and closure");
   console.log("PASS 200 busy notices -> 1 idle batch, exact receipts, no skipped gaps, manual filters and dedup");
 } finally {
   db.close();

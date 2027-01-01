@@ -212,8 +212,8 @@ def active_deadlines(c):
     }
 
 
-def task_deadline(agent: str, task: int, deadline: str) -> dict[str, Any]:
-    """Creator records a user-approved change to an open task's absolute ISO deadline (include offset). Descendants inherit the earliest limit. Active and blocked peers receive a direct notice when their effective deadline changes."""
+def task_deadline(agent: str, task: int, deadline: str | None) -> dict[str, Any]:
+    """Creator records a user-approved change to an open task's absolute ISO deadline (include offset). Pass explicit null to remove its own limit. Descendants inherit the earliest limit. Active and blocked peers receive a direct notice when their effective deadline changes."""
     agent = actor(agent)
     with transaction() as c:
         row = task_row(c, task)
@@ -222,19 +222,24 @@ def task_deadline(agent: str, task: int, deadline: str) -> dict[str, Any]:
         now = int(time.time())
         previous = timing(c, task, now)
         before = active_deadlines(c)
-        set_budget(c, task, deadline, None, now)
+        if deadline is None:
+            c.execute("DELETE FROM budgets WHERE task=?", (task,))
+        else:
+            set_budget(c, task, deadline, None, now)
         info = timing(c, task, now)
         notices = {}
         if info["deadline"] != previous["deadline"]:
+            change = f"updated to {info['deadline']}" if info["deadline"] else "removed"
             emit(
                 c,
                 agent,
-                f"T{task} deadline updated to {info['deadline']}. Recheck child budgets.",
+                f"T{task} deadline {change}. Recheck child budgets.",
             )
             for key, end in active_deadlines(c).items():
                 owner, affected = key
                 if owner != agent and end != before[key]:
-                    notices.setdefault(owner, []).append(f"T{affected} due {utc(end)}")
+                    when = f"due {utc(end)}" if end is not None else "has no deadline"
+                    notices.setdefault(owner, []).append(f"T{affected} {when}")
             for owner, deadlines in notices.items():
                 emit(
                     c,
@@ -285,8 +290,9 @@ def task_create(
     deadline: str | None = None,
     budget_minutes: int | None = None,
     original_request: str | None = None,
+    pool: str | None = None,
 ) -> dict[str, Any]:
-    """Queue an outcome. On a shared root, copy the user's exact shareable words into original_request before splitting work. Exclude secrets. Children inherit the request. Use task_request for later changes. Use ISO deadline with offset or budget_minutes from now. Children inherit the earliest limit. Duplicates keep their original deadline. Priority 0-2 (2 urgent). Parallel allows distinct approaches. Invite asks one peer directly, without assigning them."""
+    """Queue an outcome. For a new root, set pool to the project pool from resource_status to register its devices automatically. On a shared root, copy the user's exact shareable words into original_request before splitting work. Exclude secrets. Children inherit the request. Use task_request for later changes. Omit both time fields for open-ended work. Only set an ISO deadline with offset or budget_minutes when requested. Children inherit the earliest limit. Duplicates keep their original deadline. Priority 0-2 (2 urgent). Parallel allows distinct approaches. Invite asks one peer directly, without assigning them."""
     agent = actor(agent)
     invite = label(invite) if invite else ""
     goal, check_result = clean(goal), clean(check_result)
@@ -294,6 +300,8 @@ def task_create(
         raise ValueError("priority must be 0, 1 or 2")
     with transaction() as c:
         now = int(time.time())
+        if pool is not None and parent is not None:
+            raise ValueError("Children inherit the root resource pool")
         if parent is not None:
             if original_request is not None:
                 raise ValueError("Children inherit the root request. Use task_request for an update.")
@@ -326,6 +334,10 @@ def task_create(
             record_request(c, task, agent, original_request)
         if deadline is not None or budget_minutes is not None:
             set_budget(c, task, deadline, budget_minutes, now)
+        if pool is not None:
+            import resources
+
+            resources.attach_pool(c, agent, task, pool)
         info = timing(c, task, now)
         end_note = f" Due {info['deadline']}." if info["deadline"] else ""
         emit(
@@ -561,7 +573,7 @@ def task_update(
         auto = (
             action == "done"
             and not t["parallel"]
-            and not info["remaining_seconds"]
+            and (info["deadline"] is None or info["expired"])
             and not c.execute(
                 "SELECT 1 FROM tasks WHERE parent=? AND closed IS NULL", (task,)
             ).fetchone()
@@ -594,11 +606,11 @@ def task_update(
             result["phase"] = signal
         if action != "progress":
             result["team_work"] = team_work(c, agent, task, now)
-        if info["remaining_seconds"] and action != "progress":
+        if not auto and not info["expired"] and action != "progress":
             result.update(
                 parent=t["parent"],
                 check_result=t["check_result"],
-                next_step="Compare evidence against the goal. Check parent, queue and messages. Pursue a useful gap or alternative within budget. Reserve wrap time. Use task_close only when justified.",
+                next_step="Compare evidence against the goal. Check parent, queue and messages. Pursue a useful gap or alternative within scope. Reserve wrap time only if timed. Use task_close only when justified.",
             )
         return result
 

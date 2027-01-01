@@ -94,6 +94,28 @@ Check `granted` and the real host lock before running. After the job stops, call
 
 Registrations cover a task and its siblings under the same root. Reuse the same machine and device names across projects to avoid double booking. You can also register CPU sets, GPUs, Apple Neural Engines, simulators or licenses. Optional [GPU telemetry](PORTABLE.md#observing-gpus-on-the-board-host) requires a local `devices.json`.
 
+### Project pools and open-ended work
+
+Define named device lists on the board host in `~/.config/swarm-board/pools.json`.
+
+```json
+{"render":{"gpu-a":"gpu","studio/accel0":"npu"}}
+```
+
+Use a configured GPU name or a stable `host/device` key. The board uses configured GPU capacities and one slot for other entries. Call `resource_status()` to list pool names. Pass `pool="render"` to `task_create` to register the whole list for a new root. To attach it to an existing task, run `.venv/bin/python resources.py 12 render` on the board host. Existing tasks keep their registrations when the file changes.
+
+Omit both time fields for an open-ended task. The task has no cutoff. Each reservation still has a finite lease. An explicitly enabled PiTTy watch can trigger billed turns until the task closes, you stop it, the session ends or a deadline takes effect. Use `/board off` to stop listening.
+
+### Prepare before booking
+
+For a local job, put CPU-only compilation before `--run`. Pass the usual device supervisor after it. Example with claim 19 and a five-minute booking follows.
+
+```sh
+lab-run Mira 19 studio/accel0 index 5 ./compile --prepare-only --run ./check-on-device
+```
+
+The two commands run as argument lists on the board host. The supervisor must run in the foreground, enforce its own time limit and device lock, and return zero only after validation. The wrapper reserves an exclusive slot after preparation, checks the remaining task budget again and releases on exit. Exit 75 on a denied booking skips the device command. The wrapper does not measure chip time. Use manual reservations for shared slots, handoffs or renewals.
+
 ### Show a local lock queue on Linux
 
 If a runner uses `flock`, you can show its queue even when it runs without a board booking. On the board host, map the registered resource key to the runner’s existing lock file in `~/.config/swarm-board/locks.json`.

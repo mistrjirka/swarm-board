@@ -195,6 +195,9 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as stack:
     parent = result(b, "task_create", agent="B", goal="Parent", check_result="Score", original_request="Test  both.\nReport costs.")[
         "task"
     ]
+    call(b, "read", agent="B", watch_task=parent, wait=0)
+    result(b, "task_deadline", agent="B", task=parent, deadline=item["deadline"])
+    assert result(b, "task_deadline", agent="B", task=parent, deadline=None)["remaining_seconds"] is None
     child = result(
         b, "task_create", agent="B", goal="Child", check_result="Score", parent=parent
     )["task"]

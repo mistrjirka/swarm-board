@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory() as tmp:
         root = chat.swarm.task_create(
             "else", "Timed team goal", "compare", budget_minutes=120
         )["task"]
-        paper = chat.swarm.task_create("worker", "Paper", "verify", budget_minutes=120)[
+        paper = chat.swarm.task_create("worker", "Paper", "verify")[
             "task"
         ]
         request_watch = paper
@@ -263,7 +263,7 @@ with tempfile.TemporaryDirectory() as tmp:
         time.sleep(1)
         assert len(seen) == 4
         print(
-            "PASS bounded MCP watch, switch between objectives, close, expiry, idle wake, filters, stop, rejoin, group task, invitation, review and deadline change"
+            "PASS open and timed MCP watches, switch between objectives, close, expiry, idle wake, filters, stop, rejoin, group task, invitation, review and deadline change"
         )
     finally:
         p.kill()

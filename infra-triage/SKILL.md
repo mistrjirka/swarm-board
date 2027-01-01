@@ -5,7 +5,7 @@ description: Diagnose shared GPU, network, storage, build and capture failures. 
 
 # Diagnose the whole run
 
-Protect live work first. Record host, time, owner, job ID, PID, command, revision, inputs, logs and expected outputs. Keep evidence before retrying. Check the user deadline. Notify affected peers once about a shared failure and update your resource plan.
+Protect live work first. Record host, time, owner, job ID, PID, command, revision, inputs, logs and expected outputs. Keep evidence before retrying. Respect any user deadline. Leave open-ended work untimed. Notify affected peers once about a shared failure and update your resource plan.
 
 1. Locate the delay. Separate queue wait, transfer, build, capture, scoring and reporting. Compare completed units per minute to a comparable run. Estimate remaining wall time and downstream GPU time lost. Ask which stage limits useful results.
 2. Check both ends. Use read-only checks such as `hostname`, `df -h`, `df -i`, `free -h`, `ps`, `nvidia-smi`, `ss -ti` and the project's queue and lock tools where available. Include processes outside the queue, memory pressure, space for temporary files, filesystem location and other transfers. Keep unrelated process details private.

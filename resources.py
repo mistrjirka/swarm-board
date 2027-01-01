@@ -82,64 +82,105 @@ def resource_register(
     host: str = "",
 ) -> dict[str, Any]:
     """Share a resource with this task tree. Pass host and device separately or one stable host/device key. Reserve with the returned device. Use a display name, never credentials or an SSH command. Kind is free-form (npu, cpu, gpu, simulator...). Capacity is simultaneous slots. Never starts jobs or probes. Owner or root creator may remove an unused registration."""
-    import hardware as hw
-
     agent = s.actor(agent)
     device, kind = qualified(device, host), canonical(kind)
     if not 1 <= capacity <= 2147483647:
         raise ValueError("Use a positive slot count")
     with s.transaction() as c:
-        now = int(time.time())
-        t = s.task_row(c, task)
-        root = root_for(c, task)
-        creator = s.task_row(c, root)["creator"]
-        if s.timing(c, task, now)["expired"] and not remove:
-            raise ValueError("Task expired")
-        own = c.execute(
-            "SELECT * FROM task_resources WHERE root=? AND device=?", (root, device)
+        return register(c, agent, task, device, kind, capacity, remove)
+
+
+def register(c, agent, task, device, kind, capacity, remove=False, *, operator=False):
+    import hardware as hw
+
+    now = int(time.time())
+    t = s.task_row(c, task)
+    root = root_for(c, task)
+    creator = s.task_row(c, root)["creator"]
+    if s.timing(c, task, now)["expired"] and not remove:
+        raise ValueError("Task expired")
+    own = c.execute(
+        "SELECT * FROM task_resources WHERE root=? AND device=?", (root, device)
+    ).fetchone()
+    if remove:
+        if not own or agent not in (creator, own["owner"]):
+            raise ValueError("Registration owner or root creator required")
+        if hw.live(c, device, now) or hw.offers(c, now, device=device):
+            raise ValueError("Finish reservations and offers first")
+        c.execute(
+            "DELETE FROM task_resources WHERE root=? AND device=?", (root, device)
+        )
+        return dict(root=root, removed=True)
+    if (
+        not operator
+        and agent not in (creator, t["creator"])
+        and not c.execute(
+            """SELECT 1 FROM work w JOIN task_roots r ON w.task=r.id JOIN windows d ON d.id=w.task
+        WHERE r.root=? AND w.agent=? AND w.state='working'
+        AND (d.deadline IS NULL OR d.deadline>?)""",
+            (root, agent, now),
         ).fetchone()
-        if remove:
-            if not own or agent not in (creator, own["owner"]):
-                raise ValueError("Registration owner or root creator required")
-            if hw.live(c, device, now) or hw.offers(c, now, device=device):
-                raise ValueError("Finish reservations and offers first")
-            c.execute(
-                "DELETE FROM task_resources WHERE root=? AND device=?", (root, device)
-            )
-            return dict(root=root, removed=True)
-        if (
-            agent not in (creator, t["creator"])
-            and not c.execute(
-                """SELECT 1 FROM work w JOIN task_roots r ON w.task=r.id JOIN windows d ON d.id=w.task
-            WHERE r.root=? AND w.agent=? AND w.state='working'
-            AND (d.deadline IS NULL OR d.deadline>?)""",
-                (root, agent, now),
-            ).fetchone()
-        ):
-            raise ValueError("Task creator or active contributor required")
-        if device in hw.CAPACITY and (kind != "gpu" or capacity != hw.CAPACITY[device]):
-            raise ValueError("Use the configured GPU kind and capacity")
-        conflict = c.execute(
-            """SELECT kind,capacity FROM current_resources
-            WHERE device=? AND (kind<>? OR capacity<>?) AND (deadline IS NULL OR deadline>?)""",
-            (device, kind, capacity, now),
-        ).fetchone()
-        if conflict:
-            raise ValueError(
-                f"Already registered as {conflict['kind']} with {conflict['capacity']} slots"
-            )
-        if not own:
-            c.execute(
-                "INSERT INTO task_resources VALUES(?,?,?,?,?)",
-                (root, device, kind, capacity, agent),
-            )
-        return dict(
-            root=root,
-            device=device,
-            kind=kind,
-            capacity=capacity,
-            created=not own,
-            **location(device),
+    ):
+        raise ValueError("Task creator or active contributor required")
+    if device in hw.CAPACITY and (kind != "gpu" or capacity != hw.CAPACITY[device]):
+        raise ValueError("Use the configured GPU kind and capacity")
+    conflict = c.execute(
+        """SELECT kind,capacity FROM current_resources
+        WHERE device=? AND (kind<>? OR capacity<>?) AND (deadline IS NULL OR deadline>?)""",
+        (device, kind, capacity, now),
+    ).fetchone()
+    if conflict:
+        raise ValueError(
+            f"Already registered as {conflict['kind']} with {conflict['capacity']} slots"
+        )
+    if not own:
+        c.execute(
+            "INSERT INTO task_resources VALUES(?,?,?,?,?)",
+            (root, device, kind, capacity, agent),
+        )
+    return dict(
+        root=root,
+        device=device,
+        kind=kind,
+        capacity=capacity,
+        created=not own,
+        **location(device),
+    )
+
+
+POOL_CONFIG = Path.home() / ".config/swarm-board/pools.json"
+
+
+def pools():
+    if not POOL_CONFIG.exists():
+        return {}
+    data = json.loads(POOL_CONFIG.read_text())
+    if not isinstance(data, dict):
+        raise ValueError("Expected a mapping of pool names to devices")
+    return data
+
+
+def attach_pool(c, agent, task, pool, *, operator=False):
+    """Expand an operator-defined list atomically. Never infer access from a goal."""
+    import hardware as hw
+
+    entries = pools().get(canonical(pool))
+    if not isinstance(entries, dict) or not entries:
+        raise ValueError("Unknown or empty resource pool. Check resource_status.")
+    for name, kind in entries.items():
+        key = canonical(name)
+        if not isinstance(kind, str):
+            raise ValueError("Each device must have a resource kind")
+        if key not in hw.CAPACITY and "/" not in key:
+            raise ValueError("Use a configured key or host/device")
+        register(
+            c,
+            agent,
+            task,
+            key,
+            canonical(kind),
+            hw.CAPACITY.get(key, 1),
+            operator=operator,
         )
 
 
@@ -153,7 +194,7 @@ def lock_counts(lines):
     for line in lines:
         fields = line.split()
         waiting = fields[1:2] == ["->"]
-        record = fields[2 if waiting else 1:]
+        record = fields[2 if waiting else 1 :]
         if len(record) < 5 or record[0] != "FLOCK":
             continue
         try:
@@ -197,22 +238,41 @@ def catalog(c, now, root=None):
     import hardware as hw
 
     result = {}
+
+    def add(key, task_root, kind="gpu", capacity=None):
+        if key not in result:
+            result[key] = dict(
+                **location(key),
+                kind=kind,
+                capacity=capacity or hw.CAPACITY.get(key, 1),
+                roots=[],
+                reservations=[],
+                offers=[],
+            )
+        item = result[key]
+        if task_root not in item["roots"]:
+            item["roots"].append(task_root)
+        return item
+
     for row in c.execute(
-        "SELECT * FROM current_resources WHERE deadline IS NULL OR deadline>? ORDER BY device,root",
+        """SELECT * FROM current_resources WHERE deadline IS NULL OR deadline>?
+           ORDER BY device,root""",
         (now,),
     ):
-        name = row["device"]
-        if name not in result:
-            result[name] = dict(
-                **location(name),
-                kind=row["kind"],
-                capacity=row["capacity"],
-                roots=[],
-                reservations=hw.live(c, name, now),
-                offers=hw.offers(c, now, device=name),
-            )
-        result[name]["roots"].append(row["root"])
-    selected = {k: v for k, v in result.items() if root is None or root in v["roots"]}
+        add(row["device"], row["root"], row["kind"], row["capacity"])
+    # Old clients may book configured GPUs without a task registration.
+    # Include the recipient during a handoff, even after the sender has finished.
+    for booking in hw.live(c, None, now):
+        add(booking["device"], booking["root"])["reservations"].append(booking)
+    for offer in hw.offers(c, now):
+        add(offer["device"], offer["root"])["offers"].append(offer)
+    samples = hw.latest_samples(c, now)
+    selected = {}
+    for key, item in sorted(result.items()):
+        if root is not None and root not in item["roots"]:
+            continue
+        item["sample"] = samples.get(key)
+        selected[key] = item
     observe_locks(selected)
     return selected
 
@@ -225,6 +285,7 @@ def resource_status(task: int | None = None) -> dict[str, Any]:
         root = root_for(c, task) if task is not None else None
         return dict(
             root=root,
+            pools=sorted(pools()),
             resources=catalog(c, int(time.time()), root),
             configured_gpus={
                 k: dict(capacity=v, **location(k)) for k, v in hw.CAPACITY.items()
@@ -241,3 +302,16 @@ def slots(c, device, work):
         (work, device),
     ).fetchone()
     return row[0] if row else hw.CAPACITY.get(device)
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Attach a local resource pool to an existing task."
+    )
+    parser.add_argument("task", type=int)
+    parser.add_argument("pool")
+    args = parser.parse_args()
+    with s.transaction() as conn:
+        attach_pool(conn, "board-operator", args.task, args.pool, operator=True)

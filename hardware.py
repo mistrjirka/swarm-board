@@ -1,5 +1,6 @@
 """Advisory GPU bookings. Only the local timer collects observations. No job control."""
 
+from collections import defaultdict
 import json
 import os
 import resources
@@ -14,6 +15,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS gpu_samples(
  device TEXT, ts INTEGER, free_mib INTEGER, total_mib INTEGER, busy INTEGER,
  processes INTEGER, locked INTEGER, PRIMARY KEY(device,ts));
+CREATE INDEX IF NOT EXISTS sample_time ON gpu_samples(ts);
 CREATE TABLE IF NOT EXISTS gpu_bookings(
  id INTEGER PRIMARY KEY, device TEXT NOT NULL, work INTEGER NOT NULL REFERENCES work(id),
  agent TEXT NOT NULL, workload TEXT NOT NULL, exclusive INTEGER NOT NULL, start INTEGER NOT NULL,
@@ -41,7 +43,9 @@ CREATE TRIGGER IF NOT EXISTS gpu_accept_first_v1 BEFORE INSERT ON gpu_bookings
  AND h.recipient=NEW.agent COLLATE NOCASE AND h.recipient_work=NEW.work AND h.expires>NEW.start)
  BEGIN SELECT RAISE(ABORT,'Pending GPU handoff: accept or decline it first. Check resource_status.'); END;
 """
-config = Path(os.environ.get("LAB_BOARD_DEVICES", Path(__file__).with_name("devices.json")))
+config = Path(
+    os.environ.get("LAB_BOARD_DEVICES", Path(__file__).with_name("devices.json"))
+)
 SETTINGS = json.loads(config.read_text()) if config.exists() else {}
 CAPACITY = {name: item["capacity"] for name, item in SETTINGS.items()}
 if any(type(n) is not int or n < 1 for n in CAPACITY.values()):
@@ -53,25 +57,45 @@ def offers(c, now, device=None, agent=None):
     return [
         dict(row)
         for row in c.execute(
-            """SELECT * FROM pending_gpu_handoffs WHERE expires>?
-           AND (? IS NULL OR device=?) AND (? IS NULL OR sender=? OR recipient=?)
-           ORDER BY booking""",
+            """SELECT h.*,r.root FROM pending_gpu_handoffs h
+           JOIN work w ON w.id=h.recipient_work JOIN task_roots r ON r.id=w.task
+           WHERE h.expires>? AND (? IS NULL OR h.device=?)
+           AND (? IS NULL OR sender=? OR recipient=?) ORDER BY booking""",
             (now, device, device, agent, agent, agent),
         )
     ]
 
 
 def live(c, device, now):
+    """Use one eligibility rule for conflicts, status, sampling and the dashboard."""
     return [
-        dict(x)
-        for x in c.execute(
-            """SELECT b.id,b.work,b.agent,b.workload,b.exclusive,b.until,b.peak
-        FROM gpu_bookings b JOIN work w ON w.id=b.work JOIN windows d ON d.id=w.task
-        WHERE b.device=? AND b.end IS NULL AND b.until>? AND w.state IN ('working','blocked')
-        AND (d.deadline IS NULL OR d.deadline>?)""",
-            (device, now, now),
+        dict(row)
+        for row in c.execute(
+            """SELECT b.id,b.work,b.agent,b.workload,b.exclusive,b.until,b.peak,b.device,r.root
+           FROM gpu_bookings b JOIN work w ON w.id=b.work JOIN windows d ON d.id=w.task
+           JOIN task_roots r ON r.id=w.task
+           WHERE (? IS NULL OR b.device=?) AND b.end IS NULL AND b.until>?
+           AND w.state IN ('working','blocked') AND (d.deadline IS NULL OR d.deadline>?)
+           ORDER BY b.id""",
+            (device, device, now, now),
         )
     ]
+
+
+SAMPLE_MAX_AGE = 150
+
+
+def latest_samples(c, now):
+    """Only return usable readings. A failed last probe invalidates older readings."""
+    return {
+        row["device"]: dict(row)
+        for row in c.execute(
+            """SELECT s.* FROM gpu_samples s
+           JOIN (SELECT device, max(ts) ts FROM gpu_samples WHERE ts >= ? GROUP BY device) latest
+           USING(device,ts) WHERE s.ts <= ? AND s.busy IS NOT NULL""",
+            (now - SAMPLE_MAX_AGE, now),
+        )
+    }
 
 
 def stats(c, device, workload):
@@ -119,25 +143,29 @@ def gpu_status(
     out = {}
     options = []
     with s.transaction(False) as c:
+        samples = latest_samples(c, now)
+        active = defaultdict(list)
+        handoffs = defaultdict(list)
+        for booking in live(c, None, now):
+            active[booking["device"]].append(booking)
+        for offer in offers(c, now):
+            handoffs[offer["device"]].append(offer)
         for d in DEVICES:
             if compatible is not None and d not in compatible:
                 continue
-            bookings = live(c, d, now)
-            row = c.execute(
-                "SELECT * FROM gpu_samples WHERE device=? ORDER BY ts DESC LIMIT 1",
-                (d,),
-            ).fetchone()
-            recent = bool(
-                row and 0 <= now - row["ts"] <= 150 and row["free_mib"] is not None
-            )
+            bookings = active[d]
+            row = samples.get(d)
+            recent = row is not None
             history, limit = stats(c, d, workload)
             reasons = []
             if not recent:
                 reasons.append("missing or stale telemetry")
-            elif row["free_mib"] < min_free_mib:
+            elif min_free_mib and row["free_mib"] is None:
+                reasons.append("unknown free memory")
+            elif min_free_mib and row["free_mib"] < min_free_mib:
                 reasons.append("insufficient free memory")
             if recent:
-                if row["processes"] is None or row["busy"] is None:
+                if row["processes"] is None:
                     reasons.append("incomplete telemetry")
                 elif row["processes"] or row["busy"] > 10:
                     reasons.append("check live workload")
@@ -145,7 +173,7 @@ def gpu_status(
                     reasons.append("host lock occupied or queued")
             if any(x["exclusive"] for x in bookings) or (exclusive and bookings):
                 reasons.append("exclusive conflict")
-            pending = offers(c, now, device=d)
+            pending = handoffs[d]
             if pending:
                 reasons.append("pending handoff")
             if len(bookings) >= limit:
@@ -252,6 +280,9 @@ def _reserve(c, now, agent, work, device, workload, minutes, exclusive, renew):
     n = len(active) + 1
     for x in active:
         c.execute("UPDATE gpu_bookings SET peak=max(peak,?) WHERE id=?", (n, x["id"]))
+    if device in CAPACITY:
+        task = c.execute("SELECT task FROM work WHERE id=?", (work,)).fetchone()[0]
+        resources.register(c, agent, task, device, "gpu", capacity)
     booking = c.execute(
         """INSERT INTO gpu_bookings(device,work,agent,workload,exclusive,start,until,peak)
       VALUES(?,?,?,?,?,?,?,?)""",
@@ -261,7 +292,9 @@ def _reserve(c, now, agent, work, device, workload, minutes, exclusive, renew):
         granted=True,
         booking=booking,
         until=until,
-        advisory=gpu_advice(c, device, workload, n) if device in CAPACITY else "Confirm access and acquire any real lock before use.",
+        advisory=gpu_advice(c, device, workload, n)
+        if device in CAPACITY
+        else "Confirm access and acquire any real lock before use.",
     )
 
 
@@ -311,7 +344,11 @@ def gpu_finish(
             (offer_to_work, agent, now),
         ).fetchone()
         device = source["device"]
-        if not target or source["until"] <= now or not resources.slots(c, device, offer_to_work):
+        if (
+            not target
+            or source["until"] <= now
+            or not resources.slots(c, device, offer_to_work)
+        ):
             return dict(
                 **result,
                 offered=False,
@@ -360,7 +397,9 @@ def gpu_handoff(
             (booking, now),
         ).fetchone()
         if not h:
-            raise ValueError("No current offer for this booking. Check resource_status.")
+            raise ValueError(
+                "No current offer for this booking. Check resource_status."
+            )
         sender, peer, device = h["sender"], h["recipient"], h["device"]
         if agent != (sender if action == "cancel" else peer):
             raise ValueError("Only the designated participant may perform this action")
@@ -380,7 +419,9 @@ def gpu_handoff(
             raise ValueError("Supply the expected duration in minutes")
         workload = s.clean(workload).lower()
         # One write transaction: failed acceptance leaves the offer available.
-        if len(live(c, device, now)) >= (resources.slots(c, device, h["recipient_work"]) or 0):
+        if len(live(c, device, now)) >= (
+            resources.slots(c, device, h["recipient_work"]) or 0
+        ):
             return dict(granted=False, reason="device fully booked")
         c.execute(
             "UPDATE gpu_handoffs SET state='accepted' WHERE booking=?", (booking,)

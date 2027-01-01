@@ -135,11 +135,11 @@ export function inspector(onScene,onSelect,skin){
       const d=devices.find(d=>d.name===id);
       if(d){
         const lock=d.lock;
-        const state=lock?.held?'Locked':d.bookings.length?'Booked':'Unbooked';
+        const state=lock?.held?'Locked':d.bookings.some(b=>b.exclusive)?'Exclusive':d.bookings.length?'Booked':d.offers?'Handoff':'Unbooked';
         heading(d.kind.toUpperCase(),state);
         box.append(node('strong',id),node('p',(d.host||'Unlabelled host')+' · '+d.location),
           node('h3',d.bookings.length+' / '+d.capacity+' slots reserved on the board'),
-          node('p',d.sample?d.sample.free_mib+' MiB free · '+(d.sample.busy??'—')+'% load':'No live telemetry'));
+          node('p',d.sample?(d.sample.free_mib??'—')+' MiB free · '+(d.sample.busy??'—')+'% load':'No live telemetry'));
         if(lock){
           const label=lock.held===null?'Host lock unknown':lock.held?'Host lock held':'Host lock clear';
           box.append(node('p',label+(lock.waiting===null?'':' · '+lock.waiting+' waiting')));

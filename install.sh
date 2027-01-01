@@ -14,7 +14,7 @@ if [ "$#" -gt 0 ] && { [ "$start" != yes ] || [ "$#" -ne 2 ] || [ "$1" != --port
     exit 2
 fi
 mkdir -p "$bin"
-for name in lab-board lab-watch lab-gpu lab-dashboard swarm-board; do
+for name in lab-board lab-watch lab-gpu lab-run lab-dashboard swarm-board; do
     dest="$bin/$name"
     if [ -e "$dest" ] || [ -L "$dest" ]; then
         [ "$(readlink "$dest" || true)" = "$root/bin/$name" ] || {
@@ -38,7 +38,7 @@ else
 fi
 UV_PROJECT_ENVIRONMENT="$root/.venv" "$uv_bin" sync --locked
 "$root/bin/lab-board" --init
-for name in lab-board lab-watch lab-gpu lab-dashboard swarm-board; do
+for name in lab-board lab-watch lab-gpu lab-run lab-dashboard swarm-board; do
     [ -L "$bin/$name" ] || ln -s "$root/bin/$name" "$bin/$name"
 done
  "$bin/swarm-board" setup

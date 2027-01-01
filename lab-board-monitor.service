@@ -1,0 +1,14 @@
+[Unit]
+Description=Observe active swarm hardware with persistent connections
+ConditionPathExists=%h/.local/state/lab-board/board.sqlite
+
+[Service]
+WorkingDirectory=%h/lab-board
+ExecStart=%h/lab-board/.venv/bin/python -u observe.py --watch
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

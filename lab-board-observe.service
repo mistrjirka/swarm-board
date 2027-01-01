@@ -6,6 +6,6 @@ ConditionPathExists=%h/.local/state/lab-board/board.sqlite
 Type=oneshot
 WorkingDirectory=%h/lab-board
 ExecStart=%h/lab-board/.venv/bin/python observe.py
-TimeoutStartSec=30
+TimeoutStartSec=120
 UMask=0077
 NoNewPrivileges=yes

@@ -143,36 +143,15 @@ def snapshot(db=DB):
         inbox = c.execute("""SELECT p.target,count(*),min(e.ts),max(e.ts)
             FROM pending_direct p JOIN events e ON p.id=e.id GROUP BY p.target ORDER BY 2 DESC""").fetchall()
         catalog = resources.catalog(c, now)
-        # Include active pre-registration bookings from older clients.
-        import hardware
-
-        for row in c.execute(
-            "SELECT DISTINCT device FROM gpu_bookings WHERE end IS NULL AND until>?",
-            (now,),
-        ):
-            key = row[0]
-            if key not in catalog and (bookings := hardware.live(c, key, now)):
-                catalog[key] = dict(
-                    kind="gpu",
-                    capacity=hardware.CAPACITY.get(key, 1),
-                    roots=[],
-                    reservations=bookings,
-                    offers=[],
-                )
         devices = []
         for key, item in catalog.items():
-            sample = c.execute(
-                "SELECT ts,free_mib,busy FROM gpu_samples WHERE device=? ORDER BY ts DESC LIMIT 1",
-                (key,),
-            ).fetchone()
-            fresh = (
-                sample
-                and 0 <= now - sample["ts"] <= 150
-                and sample["free_mib"] is not None
-            )
             lock = item.get("lock")
             booked = len(item["reservations"])
             status = f"{booked}/{item['capacity']}"
+            if any(b["exclusive"] for b in item["reservations"]):
+                status = "Exclusive"
+            elif item["offers"] and not booked:
+                status = "Handoff"
             if lock and lock["held"]:
                 status = "Locked"
                 if lock["waiting"]:
@@ -184,17 +163,17 @@ def snapshot(db=DB):
                     name=key,
                     lock=lock,
                     status=status,
-                    busy=bool(booked or (lock and lock["held"])),
-                    **resources.location(key),
+                    busy=bool(booked or item["offers"] or (lock and lock["held"])),
+                    host=item["host"], location=item["location"],
                     kind=item["kind"],
                     capacity=item["capacity"],
                     roots=item["roots"],
                     bookings=[
-                        {k: b[k] for k in ("agent", "work", "until")}
+                        {k: b[k] for k in ("agent", "work", "until", "exclusive")}
                         for b in item["reservations"]
                     ],
                     offers=len(item["offers"]),
-                    sample=dict(sample) if fresh else None,
+                    sample=item["sample"],
                 )
             )
     counts = {
@@ -226,7 +205,7 @@ def snapshot(db=DB):
     equipment = ""
     for d in devices:
         sample = d["sample"]
-        usage = f"{sample['free_mib']} MiB free" if sample else "No live telemetry"
+        usage = "No live telemetry" if not sample else ("Free memory unknown" if sample["free_mib"] is None else f"{sample['free_mib']} MiB free")
         if sample and sample["busy"] is not None:
             usage += f" · {sample['busy']}% load"
         slots = [
